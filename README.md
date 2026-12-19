@@ -37,6 +37,8 @@ masked, err := masker.Mask(text)
 
 ## 開発
 
+VS Code の「Dev Containers: Reopen in Container」で、Go と golangci-lint が入った開発環境を起動できる。
+
 ```sh
 gofmt -l . && golangci-lint run ./... && go test -race ./...
 d=$(mktemp -d) && MASKDATA_COVERDIR=$d go test -count=1 ./... && go tool covdata percent -i=$d  # カバレッジ
