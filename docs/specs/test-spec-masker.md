@@ -162,6 +162,7 @@ If you cannot write an expected value, do not force it; write "undecided" and ad
 | EDGE-19 | Writing the output or mapping fails (the target directory does not exist, etc.) | Exit with an error showing the cause. Neither the output nor the mapping is left behind | Decision of the spec author |
 | EDGE-20 | A CSV table has a row whose column count differs from the header (too many, too few, or an unclosed quote) | Fail as a whole, as in EDGE-05, because it is impossible to tell which column a value belongs to. `MaskText` redacts the whole row. A table ends at an empty line or a line without a comma, so a line without a comma does not count as "too few columns" (a row with an unclosed quote, and the lines until that quote closes, are treated as inside the table) | Decision of the spec author |
 | EDGE-21 | There are extra arguments that are not parsed as options (such as a space after the comma, as in `-internal-domains a.example, b.example`) | Exit with an error showing the cause | Decision of the spec author |
+| EDGE-22 | Two or more internal domain names on one line are joined by `_` or `..` (`web01.corp.example.com_db01.corp.example.com`, `web01.corp.example.com..db01.corp.example.com`) | Succeeds. Each name becomes its own pseudonym, and the `_` or `..` between them stays (`host_A_host_B`, `host_A..host_B`). If the same name appears more than once, it gets the same pseudonym each time | INV-07, 09, 15, section 3 (`_` counts as a boundary); decision of the spec author |
 
 ## 6. Acceptance criteria
 
@@ -203,6 +204,7 @@ If you cannot write an expected value, do not force it; write "undecided" and ad
 | Q-24 | Extra arguments (EDGE-21) → exit with an error | ingktds | Decided (2026-12-19) |
 | Q-25 | Epoch milliseconds (INV-02, 14) → do not take 13 digits starting with `1` to be a card number without a clue | ingktds | Decided (2026-12-19) |
 | Q-26 | System failures (INV-04) → do not cover 「障害」 preceded by 「システム」, 「本番」, 「通信」, 「ネットワーク」, or 「サービス」 | ingktds | Decided (2026-12-19) |
+| Q-29 | Internal domain names joined by `_` or `..` (EDGE-22) → make each name its own pseudonym | ingktds | Decided (2026-12-20) |
 
 ## 8. Constraints on the test author
 
