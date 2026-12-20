@@ -1100,7 +1100,12 @@ func makeLink(t *testing.T, kind, dir, link, target string) {
 	t.Helper()
 	from, to := filepath.Join(dir, filepath.FromSlash(link)), filepath.Join(dir, filepath.FromSlash(target))
 	if kind == "junction" {
-		if out, err := exec.Command("cmd", "/c", "mklink", "/J", from, to).CombinedOutput(); err != nil {
+		// cmd splits unquoted arguments at commas, and t.TempDir() can contain one. Go quotes only
+		// arguments with a space or tab, and writes a literal quote as \", which cmd does not understand.
+		// So pass the quoted paths in variables, which cmd expands before it splits the command.
+		cmd := exec.Command("cmd", "/c", "mklink", "/J", "%EDGE23_LINK%", "%EDGE23_TARGET%")
+		cmd.Env = append(os.Environ(), `EDGE23_LINK="`+from+`"`, `EDGE23_TARGET="`+to+`"`)
+		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("cannot create a junction: %v\n%s", err, out)
 		}
 		return
@@ -1204,7 +1209,6 @@ func TestEDGE23LinkToOutside(t *testing.T) {
 		links    [][2]string // link, target
 		path     string
 		fileLink bool // the link is to a file, so it cannot be a junction
-		unix     bool // Windows resolves ".." before following links
 	}{
 		"file":                      {links: [][2]string{{"BASE/link", "outside/existing"}}, path: "BASE/link", fileLink: true},
 		"file that does not exist":  {links: [][2]string{{"BASE/link", "outside/none"}}, path: "BASE/link", fileLink: true},
@@ -1218,10 +1222,10 @@ func TestEDGE23LinkToOutside(t *testing.T) {
 		"parent directory":                        {links: [][2]string{{"BASE/link", "."}}, path: "BASE/link/outside/existing"},
 		"directory with the same prefix":          {links: [][2]string{{"BASE/link", "BASE-other"}}, path: "BASE/link/existing"},
 		"the other required directory":            {links: [][2]string{{"BASE/link", "OTHER"}}, path: "BASE/link/existing"},
-		"parent reference after a directory link": {links: [][2]string{{"BASE/link", "outside/sub"}}, path: "BASE/link/../existing", unix: true},
+		"parent reference after a directory link": {links: [][2]string{{"BASE/link", "outside/sub"}}, path: "BASE/link/../existing"},
 	} {
 		for _, kind := range linkKinds() {
-			if c.fileLink && kind == "junction" || c.unix && runtime.GOOS == "windows" {
+			if c.fileLink && kind == "junction" {
 				continue
 			}
 			for option, dirs := range edge23Options {
@@ -1229,7 +1233,8 @@ func TestEDGE23LinkToOutside(t *testing.T) {
 					expand := strings.NewReplacer("BASE", dirs.base, "OTHER", dirs.other).Replace
 					dir := edge23Dir(t)
 					makeDirs(t, dir, "outside/sub", dirs.base+"/sub", dirs.base+"-other")
-					for _, d := range []string{"outside", dirs.base + "-other", dirs.other} {
+					// The file in dirs.base is the one found if ".." is applied before following the link.
+					for _, d := range []string{"outside", dirs.base, dirs.base + "-other", dirs.other} {
 						write(t, filepath.Join(dir, d, "existing"), edge23List)
 					}
 					for _, l := range c.links {
