@@ -1075,3 +1075,300 @@ func TestEDGE21ExtraArguments(t *testing.T) {
 		})
 	}
 }
+
+// ---- EDGE-23: links at or below the required directories ----
+
+// edge23List is a valid list and also a valid input. If a path that must be rejected is accepted by
+// mistake, the run therefore succeeds and the test notices it.
+const (
+	edge23Input = "web01 from 203.0.113.10"
+	edge23Want  = "{host_A} from {ip_A}"
+	edge23List  = "host,web01\n"
+)
+
+// linkKinds returns the kinds of directory link to test. Windows also has directory junctions.
+func linkKinds() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"symlink", "junction"}
+	}
+	return []string{"symlink"}
+}
+
+// makeLink creates a link in dir. Both link and target are slash-separated and relative to dir.
+// A symbolic link is created with a relative target, and a junction with an absolute one.
+func makeLink(t *testing.T, kind, dir, link, target string) {
+	t.Helper()
+	from, to := filepath.Join(dir, filepath.FromSlash(link)), filepath.Join(dir, filepath.FromSlash(target))
+	if kind == "junction" {
+		// cmd splits unquoted arguments at commas, and t.TempDir() can contain one. Go quotes only
+		// arguments with a space or tab, and writes a literal quote as \", which cmd does not understand.
+		// So pass the quoted paths in variables, which cmd expands before it splits the command.
+		cmd := exec.Command("cmd", "/c", "mklink", "/J", "%EDGE23_LINK%", "%EDGE23_TARGET%")
+		cmd.Env = append(os.Environ(), `EDGE23_LINK="`+from+`"`, `EDGE23_TARGET="`+to+`"`)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("cannot create a junction: %v\n%s", err, out)
+		}
+		return
+	}
+	rel, err := filepath.Rel(filepath.Dir(from), to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(rel, from); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("cannot create a symbolic link without the privilege: %v", err)
+		}
+		t.Fatal(err)
+	}
+}
+
+func makeDirs(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// snapshot lists every entry below dir, with the contents of regular files. It does not follow links.
+func snapshot(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "%s %s", e.Type(), filepath.ToSlash(rel))
+		if e.Type().IsRegular() {
+			content, _ := read(t, path)
+			fmt.Fprintf(&b, " %q", content)
+		}
+		b.WriteString("\n")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// mustReject requires the run to fail, to show the option, and to create or change nothing in dir.
+func mustReject(t *testing.T, dir, option string, args ...string) {
+	t.Helper()
+	before := snapshot(t, dir)
+	r := execute(t, dir, testKey, args...)
+	mustFail(t, r)
+	// \b keeps "-in" from matching "-internal-domains" or "credential-input".
+	if !regexp.MustCompile(regexp.QuoteMeta(option) + `\b`).MatchString(r.stdout + r.stderr) {
+		t.Errorf("message does not mention the option %s: %q", option, r.stdout+r.stderr)
+	}
+	if after := snapshot(t, dir); after != before {
+		t.Errorf("files were created or changed\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+// edge23Args returns the arguments for a run with all four paths, replacing one of them.
+func edge23Args(option, path string) []string {
+	paths := map[string]string{"-in": inFile, "-known-values": knownFile, "-out": outFile, "-map": mapFile}
+	if option != "" {
+		paths[option] = path
+	}
+	args := []string{"-internal-domains", domains}
+	for _, o := range []string{"-in", "-known-values", "-out", "-map"} {
+		args = append(args, o, paths[o])
+	}
+	return args
+}
+
+// edge23Dir returns a working directory that holds a valid input and list.
+func edge23Dir(t *testing.T) string {
+	t.Helper()
+	dir := workDir(t)
+	write(t, filepath.Join(dir, inFile), edge23Input)
+	write(t, filepath.Join(dir, knownFile), edge23List)
+	return dir
+}
+
+// edge23Options maps each option to its required directory and to the other one.
+var edge23Options = map[string]struct{ base, other string }{
+	"-in":           {"credential-input", "credential-output"},
+	"-known-values": {"credential-input", "credential-output"},
+	"-out":          {"credential-output", "credential-input"},
+	"-map":          {"credential-output", "credential-input"},
+}
+
+// (a) The actual location is outside the required directory.
+func TestEDGE23LinkToOutside(t *testing.T) {
+	// BASE and OTHER stand for the required directory and the other one.
+	for name, c := range map[string]struct {
+		links    [][2]string // link, target
+		path     string
+		fileLink bool // the link is to a file, so it cannot be a junction
+	}{
+		"file":                      {links: [][2]string{{"BASE/link", "outside/existing"}}, path: "BASE/link", fileLink: true},
+		"file that does not exist":  {links: [][2]string{{"BASE/link", "outside/none"}}, path: "BASE/link", fileLink: true},
+		"file link in subdirectory": {links: [][2]string{{"BASE/sub/link", "outside/existing"}}, path: "BASE/sub/link", fileLink: true},
+		"chain of file links":       {links: [][2]string{{"BASE/second", "outside/existing"}, {"BASE/link", "BASE/second"}}, path: "BASE/link", fileLink: true},
+		"chain of file links to a file that does not exist": {links: [][2]string{{"BASE/second", "outside/none"}, {"BASE/link", "BASE/second"}}, path: "BASE/link", fileLink: true},
+		"directory":                               {links: [][2]string{{"BASE/link", "outside"}}, path: "BASE/link/existing"},
+		"directory, file does not exist":          {links: [][2]string{{"BASE/link", "outside"}}, path: "BASE/link/none"},
+		"directory link in subdirectory":          {links: [][2]string{{"BASE/sub/link", "outside"}}, path: "BASE/sub/link/existing"},
+		"chain of directory links":                {links: [][2]string{{"BASE/second", "outside"}, {"BASE/link", "BASE/second"}}, path: "BASE/link/existing"},
+		"parent directory":                        {links: [][2]string{{"BASE/link", "."}}, path: "BASE/link/outside/existing"},
+		"directory with the same prefix":          {links: [][2]string{{"BASE/link", "BASE-other"}}, path: "BASE/link/existing"},
+		"the other required directory":            {links: [][2]string{{"BASE/link", "OTHER"}}, path: "BASE/link/existing"},
+		"parent reference after a directory link": {links: [][2]string{{"BASE/link", "outside/sub"}}, path: "BASE/link/../existing"},
+	} {
+		for _, kind := range linkKinds() {
+			if c.fileLink && kind == "junction" {
+				continue
+			}
+			for option, dirs := range edge23Options {
+				t.Run(name+"/"+kind+"/"+strings.TrimPrefix(option, "-"), func(t *testing.T) {
+					expand := strings.NewReplacer("BASE", dirs.base, "OTHER", dirs.other).Replace
+					dir := edge23Dir(t)
+					makeDirs(t, dir, "outside/sub", dirs.base+"/sub", dirs.base+"-other")
+					// The file in dirs.base is the one found if ".." is applied before following the link.
+					for _, d := range []string{"outside", dirs.base, dirs.base + "-other", dirs.other} {
+						write(t, filepath.Join(dir, d, "existing"), edge23List)
+					}
+					for _, l := range c.links {
+						makeLink(t, kind, dir, expand(l[0]), expand(l[1]))
+					}
+					mustReject(t, dir, option, edge23Args(option, expand(c.path))...)
+				})
+			}
+		}
+	}
+}
+
+// (b) credential-input/ or credential-output/ itself is a link. All paths in that directory are
+// affected at once, so only the required option of each directory is passed.
+func TestEDGE23RequiredDirectoryIsLink(t *testing.T) {
+	for base, option := range map[string]string{"credential-input": "-in", "credential-output": "-out"} {
+		for name, target := range map[string]string{
+			"another directory":              "outside",
+			"directory with the same name":   "outside/" + base,
+			"inside the other required one":  edge23Options[option].other + "/sub",
+			"the other required one, itself": edge23Options[option].other,
+		} {
+			for _, kind := range linkKinds() {
+				t.Run(base+"/"+name+"/"+kind, func(t *testing.T) {
+					dir := t.TempDir()
+					makeDirs(t, dir, edge23Options[option].other, target)
+					makeLink(t, kind, dir, base, target)
+					write(t, filepath.Join(dir, inFile), edge23Input)
+					mustReject(t, dir, option, "-in", inFile, "-out", outFile, "-internal-domains", domains)
+				})
+			}
+		}
+	}
+}
+
+// mustSucceedAt requires the run to succeed, with the output and the mapping readable at the given paths.
+func mustSucceedAt(t *testing.T, dir, out, mapping string, args ...string) {
+	t.Helper()
+	r := execute(t, dir, testKey, args...)
+	if r.code != 0 {
+		t.Fatalf("did not succeed\nexit code: %d\nstderr: %s", r.code, r.stderr)
+	}
+	got, ok := read(t, filepath.Join(dir, filepath.FromSlash(out)))
+	if !ok {
+		t.Fatal("output file was not created")
+	}
+	tokens, err := match(edge23Want, got)
+	if err != nil {
+		t.Fatalf("%v\nwant: %q\ngot:  %s", err, edge23Want, clip(got))
+	}
+	m, ok := read(t, filepath.Join(dir, filepath.FromSlash(mapping)))
+	if !ok {
+		t.Fatal("mapping was not created")
+	}
+	for _, token := range tokens {
+		if !strings.Contains(m, token) {
+			t.Errorf("mapping does not contain %s: %s", token, clip(m))
+		}
+	}
+}
+
+// (c) The actual location is inside the required directory.
+func TestEDGE23LinkToInside(t *testing.T) {
+	for name, c := range map[string]struct {
+		links    [][2]string
+		path     string
+		fileLink bool
+		newFile  bool // the file does not exist yet, which only the outputs allow
+	}{
+		"file":                     {links: [][2]string{{"BASE/link", "BASE/sub/existing"}}, path: "BASE/link", fileLink: true},
+		"file that does not exist": {links: [][2]string{{"BASE/link", "BASE/sub/none"}}, path: "BASE/link", fileLink: true, newFile: true},
+		"directory":                {links: [][2]string{{"BASE/link", "BASE/sub"}}, path: "BASE/link/existing"},
+		"directory, file does not exist": {links: [][2]string{{"BASE/link", "BASE/sub"}}, path: "BASE/link/none",
+			newFile: true},
+		"through outside and back": {links: [][2]string{{"outside/back", "BASE/sub"}, {"BASE/link", "outside/back"}},
+			path: "BASE/link/existing"},
+	} {
+		for _, kind := range linkKinds() {
+			if c.fileLink && kind == "junction" {
+				continue
+			}
+			for option, dirs := range edge23Options {
+				if c.newFile && dirs.base == "credential-input" {
+					continue
+				}
+				t.Run(name+"/"+kind+"/"+strings.TrimPrefix(option, "-"), func(t *testing.T) {
+					expand := strings.NewReplacer("BASE", dirs.base).Replace
+					dir := edge23Dir(t)
+					makeDirs(t, dir, "outside", dirs.base+"/sub")
+					content := edge23List
+					if option == "-in" {
+						content = edge23Input
+					}
+					write(t, filepath.Join(dir, dirs.base, "sub", "existing"), content)
+					for _, l := range c.links {
+						makeLink(t, kind, dir, expand(l[0]), expand(l[1]))
+					}
+					out, mapping, path := outFile, mapFile, expand(c.path)
+					switch option {
+					case "-out":
+						out = path
+					case "-map":
+						mapping = path
+					}
+					mustSucceedAt(t, dir, out, mapping, edge23Args(option, path)...)
+				})
+			}
+		}
+	}
+}
+
+// Links above credential-input/ and credential-output/ do not matter.
+func TestEDGE23LinkAbove(t *testing.T) {
+	for _, kind := range linkKinds() {
+		setup := func(t *testing.T) (dir, link string) {
+			parent := t.TempDir()
+			makeDirs(t, parent, "real/credential-input", "real/credential-output")
+			write(t, filepath.Join(parent, "real", inFile), edge23Input)
+			write(t, filepath.Join(parent, "real", knownFile), edge23List)
+			makeLink(t, kind, parent, "link", "real")
+			return filepath.Join(parent, "real"), filepath.Join(parent, "link")
+		}
+		t.Run("working directory/"+kind, func(t *testing.T) {
+			_, link := setup(t)
+			t.Setenv("PWD", link) // as a shell does after cd into the link
+			mustSucceedAt(t, link, outFile, mapFile, edge23Args("", "")...)
+		})
+		t.Run("absolute paths/"+kind, func(t *testing.T) {
+			dir, link := setup(t)
+			args := []string{"-internal-domains", domains}
+			for option, path := range map[string]string{"-in": inFile, "-known-values": knownFile, "-out": outFile, "-map": mapFile} {
+				args = append(args, option, filepath.Join(link, path))
+			}
+			mustSucceedAt(t, dir, outFile, mapFile, args...)
+		})
+	}
+}
