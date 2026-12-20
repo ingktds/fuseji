@@ -79,12 +79,10 @@ func (m *Masker) collectNames(found names, line string, columns []cell) {
 	for _, match := range hostCluePattern.FindAllStringSubmatch(line, -1) {
 		addHost(found, match[1])
 	}
-	for _, domain := range m.internalDomains {
-		for _, span := range domainSpans(line, domain) {
-			fqdn := line[span[0]:span[1]]
-			if len(fqdn) > len(domain) {
-				found.add(kindHost, fqdn[:strings.IndexByte(fqdn, '.')])
-			}
+	for _, span := range domainSpans(line, m.internalDomains) {
+		if start, domain := span[0], span[2]; start < domain {
+			name, _, _ := strings.Cut(line[start:domain], ".")
+			found.add(kindHost, name)
 		}
 	}
 	if columns == nil {
@@ -240,32 +238,64 @@ func replaceSpans(line string, spans [][]int, replace func(start, end int) (stri
 	return builder.String()
 }
 
-// domainSpans returns the positions of domain and its subdomains in line.
-func domainSpans(line, domain string) [][]int {
-	var spans [][]int
+// domainSpans returns the positions of domains and their subdomains in line, in order and without
+// overlaps. Each span is the start and end of the whole name, and the start of the domain in it.
+func domainSpans(line string, domains []string) [][]int {
 	bounds := shadow(line, "~")
 	lower := asciiLower(line)
-	domain = asciiLower(domain)
+	var matches [][]int
+	for _, domain := range domains {
+		matches = append(matches, domainMatches(lower, bounds, asciiLower(domain))...)
+	}
+	// Where one internal domain is a subdomain of another, both match with the same end. Put the
+	// shorter one first, and skip the other below.
+	sort.Slice(matches, func(i, j int) bool {
+		if matches[i][1] != matches[j][1] {
+			return matches[i][1] < matches[j][1]
+		}
+		return matches[i][0] > matches[j][0]
+	})
+
+	var spans [][]int
+	done := 0 // End of the previous name.
+	for _, match := range matches {
+		domain, end := match[0], match[1]
+		if end == done {
+			continue
+		}
+		// "_" and "." can be part of a name, so stop at the previous name when names are joined by them.
+		start := max(domain, done)
+		for start > done && (isNameByte(bounds[start-1]) || bounds[start-1] == '.') {
+			start--
+		}
+		joined := done > 0 && start == done
+		for start < domain && (bounds[start] == '.' || joined && bounds[start] == '_') {
+			start++
+		}
+		spans = append(spans, []int{start, end, domain})
+		done = end
+	}
+	return spans
+}
+
+// domainMatches returns the positions where domain itself appears as the end of a domain name.
+// lower is the line in lowercase, and bounds is its shadow.
+func domainMatches(lower, bounds, domain string) [][]int {
+	var matches [][]int
 	for from := 0; ; {
 		i := strings.Index(lower[from:], domain)
 		if i < 0 {
-			return spans
+			return matches
 		}
 		start, end := from+i, from+i+len(domain)
 		from = end
 		if start > 0 && (isAlphanumeric(bounds[start-1]) || bounds[start-1] == '-') {
 			continue
 		}
-		if end < len(line) && (isAlphanumeric(bounds[end]) || bounds[end] == '-' || bounds[end] == '.' && end+1 < len(line) && isNameByte(bounds[end+1])) {
+		if end < len(bounds) && (isAlphanumeric(bounds[end]) || bounds[end] == '-' || bounds[end] == '.' && end+1 < len(bounds) && isNameByte(bounds[end+1])) {
 			continue
 		}
-		for start > 0 && (isNameByte(bounds[start-1]) || bounds[start-1] == '.') {
-			start--
-		}
-		for bounds[start] == '.' {
-			start++
-		}
-		spans = append(spans, []int{start, end})
+		matches = append(matches, []int{start, end})
 	}
 }
 
@@ -281,12 +311,9 @@ func asciiLower(s string) string {
 }
 
 func (m *Masker) maskInternalDomains(line string) string {
-	for _, domain := range m.internalDomains {
-		line = replaceSpans(line, domainSpans(line, domain), func(start, end int) (string, bool) {
-			return m.pseudonym(kindHost, line[start:end]), true
-		})
-	}
-	return line
+	return replaceSpans(line, domainSpans(line, m.internalDomains), func(start, end int) (string, bool) {
+		return m.pseudonym(kindHost, line[start:end]), true
+	})
 }
 
 func (m *Masker) maskAzureIDs(line string) string {
