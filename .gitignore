@@ -1,6 +1,6 @@
-# 機密データは追跡しない
+# Never track confidential data
 credential-input/
 credential-output/
 
-# macOS が作るファイル
+# Files created by macOS
 .DS_Store

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// cell は、CSVの列の扱いを表す。label があればラベルに、kind があれば仮名にする。
+// cell says how to treat a CSV column: replace with label if set, or pseudonymize if kind is set.
 type cell struct {
 	label string
 	kind  string
@@ -32,9 +32,10 @@ func newColumnCells() map[string]cell {
 	return cells
 }
 
-// tableColumns は見出し行のあるCSVを見つけ、データ行ごとの列の扱いを返す。
-// 表は、空行かカンマのない行で終わる。見出しと列数が違う行と、引用符が閉じていない行は、
-// どの列の値か決められないので irregular にする。引用符が閉じるまでの行も同じ。
+// tableColumns finds CSV tables with a header row and returns how to treat the columns of each data row.
+// A table ends at an empty line or a line without a comma. Rows whose column count differs from the
+// header, and rows with an unclosed quote, are marked irregular because it is impossible to tell which
+// column a value belongs to. So are the following lines until the quote closes.
 func tableColumns(lines []string) (columns [][]cell, irregular []bool) {
 	columns = make([][]cell, len(lines))
 	irregular = make([]bool, len(lines))
@@ -81,10 +82,12 @@ func headerCells(fields []string) []cell {
 	return cells
 }
 
-// japaneseColumn は、日本語の接頭語が付いてもよい列名の形。文章を見出しとみなさないように、ひらがなは含めない。
+// japaneseColumn matches column names that may have a Japanese prefix. It excludes hiragana so that
+// sentences are not taken for headers.
 var japaneseColumn = regexp.MustCompile(`^[\p{Han}\p{Katakana}ーa-z0-9_.\- ]*$`)
 
-// lookupColumn は、列名から列の扱いを返す。「顧客氏名」のような接頭語のある日本語の列名も扱う。
+// lookupColumn returns how to treat a column, given its name. It also handles Japanese column names
+// with a prefix, such as "顧客氏名" (customer name).
 func lookupColumn(name string) (cell, bool) {
 	if column, ok := columnCells[name]; ok {
 		return column, true
@@ -95,7 +98,7 @@ func lookupColumn(name string) (cell, bool) {
 	if !japaneseColumn.MatchString(name) {
 		return cell{}, false
 	}
-	// 一番長く一致する項目名を使う。
+	// Use the longest matching key.
 	best := ""
 	for key := range columnCells {
 		if key[0] >= 0x80 && len(key) > len(best) && strings.HasSuffix(name, key) {
@@ -108,7 +111,7 @@ func lookupColumn(name string) (cell, bool) {
 	return columnCells[best], true
 }
 
-// splitFields は、引用符の中のカンマを区切りにせず行を分ける。結合すると元の行になる。
+// splitFields splits a line at commas outside quotes. Joining the fields gives back the original line.
 func splitFields(line string) []string {
 	var fields []string
 	start := 0
@@ -141,7 +144,7 @@ func (m *Masker) maskColumns(line string, columns []cell) string {
 			continue
 		}
 		replacement := column.label
-		// ホスト名とリソース名は、収集した名前の置き換えで仮名にする。
+		// Host and resource names are pseudonymized later, when collected names are replaced.
 		if column.label == "<ADDRESS>" && isIPAddress(value) {
 			continue
 		}
