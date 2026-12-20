@@ -18,7 +18,7 @@ MASK_KEY=<secret value> fuseji \
 ```
 
 - Inputs must be under `credential-input/`, and the output and mapping under `credential-output/`, in the directory where you run the command.
-- Symbolic links are followed, and the actual location must be under the same directory. `credential-input/` and `credential-output/` themselves must not be symbolic links.
+- Symbolic links (and Windows directory junctions) are followed, and the actual location must be under the same directory. `credential-input/` and `credential-output/` themselves must not be links.
 - `-internal-domains` (internal domains, comma-separated, no spaces) is required.
 - Use `-known-values credential-input/<list>` to specify personal names, host names, and Azure resource names that appear without a clue (one `kind,value` per line; the kind is `name`, `host`, or `azres`).
 - Treat `MASK_KEY` and the mapping as confidential.
