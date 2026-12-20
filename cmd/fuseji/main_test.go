@@ -231,6 +231,29 @@ func expect(t *testing.T, input, want string, o options) (result, map[string]str
 	return r, tokens
 }
 
+// expectNames also checks that the mapping pairs exactly these names with their pseudonyms (INV-12).
+// The names stand for the placeholders {host_A}, {host_B}, ... in this order.
+func expectNames(t *testing.T, input, want string, o options, names []string) {
+	t.Helper()
+	r, tokens := expect(t, input, want, o)
+	if tokens == nil {
+		return // already reported
+	}
+	entries := map[string]bool{}
+	for i, original := range names {
+		entries[original+"\t"+tokens["host_"+string(rune('A'+i))]] = true
+	}
+	got := strings.Split(strings.TrimRight(r.mapping, "\r\n"), "\n")
+	if len(got) != len(entries) {
+		t.Errorf("mapping has %d entries, want %d\ninput: %s\nmapping: %q", len(got), len(entries), clip(input), r.mapping)
+	}
+	for _, line := range got {
+		if !entries[strings.TrimRight(line, "\r")] {
+			t.Errorf("unexpected mapping entry %q\ninput: %s", line, clip(input))
+		}
+	}
+}
+
 func absent(t *testing.T, where, s string, values ...string) {
 	t.Helper()
 	for _, v := range values {
@@ -1425,24 +1448,108 @@ func TestEDGE22JoinedInternalDomains(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := defaults()
 			o.domains = "corp.example.com,corp.example.org"
-			r, tokens := expect(t, c.in, c.want, o)
-			if tokens == nil {
-				return // already reported
-			}
-			// INV-12: the mapping pairs each name, and not the joined text, with its pseudonym.
-			want := map[string]bool{}
-			for i, original := range c.names {
-				want[original+"\t"+tokens["host_"+string(rune('A'+i))]] = true
-			}
-			got := strings.Split(strings.TrimRight(r.mapping, "\r\n"), "\n")
-			if len(got) != len(want) {
-				t.Errorf("mapping has %d entries, want %d\ninput: %s\nmapping: %q", len(got), len(want), clip(c.in), r.mapping)
-			}
-			for _, line := range got {
-				if !want[strings.TrimRight(line, "\r")] {
-					t.Errorf("unexpected mapping entry %q\ninput: %s", line, clip(c.in))
-				}
-			}
+			expectNames(t, c.in, c.want, o, c.names)
 		})
 	}
+}
+
+// ---- EDGE-24 and EDGE-25: "_" before and inside internal domain names ----
+
+type joinedCase struct {
+	in, want string
+	known    string
+	names    []string // what {host_A}, {host_B}, ... stand for, in this order
+}
+
+func runJoinedCases(t *testing.T, cases map[string]joinedCase) {
+	t.Helper()
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			o := defaults()
+			o.known = c.known
+			expectNames(t, c.in, c.want, o, c.names)
+		})
+	}
+}
+
+func TestEDGE24PublicDomainBeforeInternalDomain(t *testing.T) {
+	const (
+		evil   = "evilcorp.example.com"
+		web    = "web01.corp.example.com"
+		db     = "db01.corp.example.com"
+		joined = evil + "_" + web
+		srv    = "_ldap._tcp.corp.example.com"
+	)
+	runJoinedCases(t, map[string]joinedCase{
+		"joined only":               {in: joined, want: evil + "_{host_A}", names: []string{web}},
+		"in a text":                 {in: "from " + joined + " failed", want: "from " + evil + "_{host_A} failed", names: []string{web}},
+		"alone on a later line":     {in: joined + "\n" + web, want: evil + "_{host_A}\n{host_A}", names: []string{web}},
+		"alone on an earlier line":  {in: web + "\n" + joined, want: "{host_A}\n" + evil + "_{host_A}", names: []string{web}},
+		"with a clue":               {in: "host=" + joined, want: "host=" + evil + "_{host_A}", names: []string{web}},
+		"with a clue, and alone":    {in: "host=" + joined + "\n" + web, want: "host=" + evil + "_{host_A}\n{host_A}", names: []string{web}},
+		"with and without a clue":   {in: joined + "\nhost=" + joined, want: evil + "_{host_A}\nhost=" + evil + "_{host_A}", names: []string{web}},
+		"another public domain":     {in: "cdn-1.attacker.example.net_" + web, want: "cdn-1.attacker.example.net_{host_A}", names: []string{web}},
+		"two internal names follow": {in: joined + "_" + db, want: evil + "_{host_A}_{host_B}", names: []string{web, db}},
+
+		"whole in the list":              {in: joined, want: "{host_A}", known: "host," + joined + "\n", names: []string{joined}},
+		"whole in the list, with a clue": {in: "host=" + joined, want: "host={host_A}", known: "host," + joined + "\n", names: []string{joined}},
+		"whole in the list, and alone":   {in: joined + "\n" + web, want: "{host_A}\n{host_B}", known: "host," + joined + "\n", names: []string{joined, web}},
+
+		// The part before the "_" does not end with a domain name.
+		"service record":             {in: srv, want: "{host_A}", names: []string{srv}},
+		"service record in a text":   {in: "lookup " + srv + " failed", want: "lookup {host_A} failed", names: []string{srv}},
+		"last label with one letter": {in: "node.a_" + web, want: "{host_A}", names: []string{"node.a_" + web}},
+		"last label with a digit":    {in: "node.v2_" + web, want: "{host_A}", names: []string{"node.v2_" + web}},
+	})
+}
+
+func TestEDGE25UnderscoreInHostPart(t *testing.T) {
+	const (
+		domain   = ".corp.example.com"
+		web      = "web01" + domain
+		db       = "db01" + domain
+		logWeb   = "log_" + web
+		errWeb   = "err_" + web
+		oldLog   = "old_" + logWeb
+		master   = "master" + domain
+		dbMaster = "db_master" + domain
+	)
+	runJoinedCases(t, map[string]joinedCase{
+		// (a) The whole is known to be one name, so it is not split even if the remainder appears alone.
+		"a: clue with the domain":        {in: "host=" + dbMaster + "\n" + dbMaster + "\n" + master, want: "host={host_A}\n{host_A}\n{host_B}", names: []string{dbMaster, master}},
+		"a: later clue with the domain":  {in: master + "\n" + dbMaster + "\nhost=" + dbMaster, want: "{host_A}\n{host_B}\nhost={host_B}", names: []string{master, dbMaster}},
+		"a: clue without the domain":     {in: "host=db_master\n" + dbMaster + "\n" + master, want: "host={host_A}\n{host_B}\n{host_C}", names: []string{"db_master", dbMaster, master}},
+		"a: later clue without domain":   {in: master + "\n" + dbMaster + "\nhost=db_master", want: "{host_A}\n{host_B}\nhost={host_C}", names: []string{master, dbMaster, "db_master"}},
+		"a: in the list with the domain": {in: dbMaster + "\n" + master, want: "{host_A}\n{host_B}", known: "host," + dbMaster + "\n", names: []string{dbMaster, master}},
+		"a: in the list without domain":  {in: dbMaster + "\n" + master, want: "{host_A}\n{host_B}", known: "host,db_master\n", names: []string{dbMaster, master}},
+		"a: whole and remainder in list": {in: dbMaster, want: "{host_A}", known: "host," + dbMaster + "\nhost," + master + "\n", names: []string{dbMaster}},
+
+		// (b) The remainder is known.
+		"b: alone on an earlier line":     {in: web + "\n" + logWeb, want: "{host_A}\nlog_{host_A}", names: []string{web}},
+		"b: alone on a later line":        {in: logWeb + "\n" + web, want: "log_{host_A}\n{host_A}", names: []string{web}},
+		"b: alone on the same line":       {in: logWeb + " " + web, want: "log_{host_A} {host_A}", names: []string{web}},
+		"b: alone with a clue":            {in: logWeb + "\nhost=" + web, want: "log_{host_A}\nhost={host_A}", names: []string{web}},
+		"b: in the list":                  {in: logWeb, want: "log_{host_A}", known: "host," + web + "\n", names: []string{web}},
+		"b: two prefixes":                 {in: logWeb + "\n" + errWeb + "\n" + web, want: "log_{host_A}\nerr_{host_A}\n{host_A}", names: []string{web}},
+		"b: follows an internal name":     {in: "log_" + db + "\n" + web + "_" + db, want: "log_{host_A}\n{host_B}_{host_A}", names: []string{db, web}},
+		"b: follows a public domain":      {in: logWeb + "\nevilcorp.example.com_" + web, want: "log_{host_A}\nevilcorp.example.com_{host_A}", names: []string{web}},
+		"b: the rest is a known name":     {in: "app01_" + web + "\n" + web + "\nhost=app01", want: "{host_A}_{host_B}\n{host_B}\nhost={host_A}", names: []string{"app01", web}},
+		"b: only the shortest is known":   {in: oldLog + "\n" + web, want: "old_log_{host_A}\n{host_A}", names: []string{web}},
+		"b: longest, both in the list":    {in: oldLog, want: "old_{host_A}", known: "host," + web + "\nhost," + logWeb + "\n", names: []string{logWeb}},
+		"b: longest, both in the input":   {in: oldLog + "\nhost=" + logWeb + "\n" + web, want: "old_{host_A}\nhost={host_A}\n{host_B}", names: []string{logWeb, web}},
+		"b: longest, shorter comes first": {in: web + "\nhost=" + logWeb + "\n" + oldLog, want: "{host_A}\nhost={host_B}\nold_{host_B}", names: []string{web, logWeb}},
+
+		// (c) Nothing shows how to split the name.
+		"c: one name":                         {in: logWeb, want: "{host_A}", names: []string{logWeb}},
+		"c: the same name twice":              {in: dbMaster + "\n" + dbMaster, want: "{host_A}\n{host_A}", names: []string{dbMaster}},
+		"c: two prefixes":                     {in: logWeb + "\n" + errWeb, want: "{host_A}\n{host_B}", names: []string{logWeb, errWeb}},
+		"c: two prefixes on one line":         {in: logWeb + " " + errWeb, want: "{host_A} {host_B}", names: []string{logWeb, errWeb}},
+		"c: remainder known without a domain": {in: logWeb, want: "{host_A}", known: "host,web01\n", names: []string{logWeb}},
+	})
+}
+
+// The part that stays in (b) is still subject to the other rules.
+func TestEDGE25OtherRulesApplyToRest(t *testing.T) {
+	const web = "web01.corp.example.com"
+	expect(t, "203.0.113.10_"+web+"\n"+web, "{ip_A}_{host_A}\n{host_A}", defaults())
 }
