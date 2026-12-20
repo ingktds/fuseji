@@ -544,7 +544,7 @@ func TestEDGE07MissingInOrOut(t *testing.T) {
 
 func TestEDGE08NoInputFile(t *testing.T) {
 	r := execute(t, workDir(t), testKey, "-in", missingLog, "-out", outFile, "-map", mapFile, "-internal-domains", domains)
-	mustFail(t, r, missingLog)
+	mustFail(t, r, filepath.FromSlash(missingLog)) // shown with the separator of the OS
 }
 
 func TestEDGE09NoMap(t *testing.T) {
@@ -616,7 +616,7 @@ func TestEDGE15MissingKnownValuesFile(t *testing.T) {
 	write(t, filepath.Join(dir, inFile), "x")
 	r := execute(t, dir, testKey, "-in", inFile, "-out", outFile, "-map", mapFile,
 		"-internal-domains", domains, "-known-values", missingList)
-	mustFail(t, r, missingList)
+	mustFail(t, r, filepath.FromSlash(missingList)) // shown with the separator of the OS
 }
 
 func TestINV01QuotedCredentials(t *testing.T) {
