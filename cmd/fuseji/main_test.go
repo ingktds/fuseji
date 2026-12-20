@@ -1372,3 +1372,77 @@ func TestEDGE23LinkAbove(t *testing.T) {
 		})
 	}
 }
+
+// ---- EDGE-22: internal domain names joined by "_" or ".." ----
+
+func TestEDGE22JoinedInternalDomains(t *testing.T) {
+	const (
+		web = "web01.corp.example.com"
+		db  = "db01.corp.example.com"
+		app = "app01.corp.example.com"
+		mq  = "mq01.corp.example.com"
+		org = "web01.corp.example.org"
+	)
+	// The names stand for the placeholders {host_A}, {host_B}, ... in this order.
+	for name, c := range map[string]struct {
+		in, want string
+		names    []string
+	}{
+		"underscore":             {web + "_" + db, "{host_A}_{host_B}", []string{web, db}},
+		"two dots":               {web + ".." + db, "{host_A}..{host_B}", []string{web, db}},
+		"underscore in a text":   {"from " + web + "_" + db + " failed", "from {host_A}_{host_B} failed", []string{web, db}},
+		"two dots in a text":     {"from " + web + ".." + db + " failed", "from {host_A}..{host_B} failed", []string{web, db}},
+		"underscore with a clue": {"host=" + web + "_" + db, "host={host_A}_{host_B}", []string{web, db}},
+		"two dots with a clue":   {"host=" + web + ".." + db, "host={host_A}..{host_B}", []string{web, db}},
+
+		"three with underscores": {web + "_" + db + "_" + app, "{host_A}_{host_B}_{host_C}", []string{web, db, app}},
+		"three with two dots":    {web + ".." + db + ".." + app, "{host_A}..{host_B}..{host_C}", []string{web, db, app}},
+		"four with underscores":  {web + "_" + db + "_" + app + "_" + mq, "{host_A}_{host_B}_{host_C}_{host_D}", []string{web, db, app, mq}},
+		"four with two dots":     {web + ".." + db + ".." + app + ".." + mq, "{host_A}..{host_B}..{host_C}..{host_D}", []string{web, db, app, mq}},
+
+		"underscore then two dots":  {web + "_" + db + ".." + app, "{host_A}_{host_B}..{host_C}", []string{web, db, app}},
+		"two dots then underscore":  {web + ".." + db + "_" + app, "{host_A}..{host_B}_{host_C}", []string{web, db, app}},
+		"both, joined separately":   {web + "_" + db + " " + app + ".." + mq, "{host_A}_{host_B} {host_C}..{host_D}", []string{web, db, app, mq}},
+		"both, with the same names": {web + "_" + db + " " + web + ".." + db, "{host_A}_{host_B} {host_A}..{host_B}", []string{web, db}},
+
+		"repeated with underscore":          {web + "_" + web, "{host_A}_{host_A}", []string{web}},
+		"repeated with two dots":            {web + ".." + web, "{host_A}..{host_A}", []string{web}},
+		"repeated with another between":     {web + "_" + db + "_" + web, "{host_A}_{host_B}_{host_A}", []string{web, db}},
+		"repeated with both separators":     {web + "_" + web + ".." + web, "{host_A}_{host_A}..{host_A}", []string{web}},
+		"repeated in the opposite order":    {web + "_" + db + " " + db + "_" + web, "{host_A}_{host_B} {host_B}_{host_A}", []string{web, db}},
+		"repeated on its own, on same line": {web + ".." + db + " " + db, "{host_A}..{host_B} {host_B}", []string{web, db}},
+
+		"underscore, alone on a later line":    {web + "_" + db + "\n" + db + "\n" + web, "{host_A}_{host_B}\n{host_B}\n{host_A}", []string{web, db}},
+		"underscore, alone on an earlier line": {db + "\n" + web + "\n" + web + "_" + db, "{host_B}\n{host_A}\n{host_A}_{host_B}", []string{web, db}},
+		"two dots, alone on a later line":      {web + ".." + db + "\n" + db + "\n" + web, "{host_A}..{host_B}\n{host_B}\n{host_A}", []string{web, db}},
+		"two dots, alone on an earlier line":   {db + "\n" + web + "\n" + web + ".." + db, "{host_B}\n{host_A}\n{host_A}..{host_B}", []string{web, db}},
+		"alone with a clue on another line":    {web + "_" + db + "\nhost=" + db, "{host_A}_{host_B}\nhost={host_B}", []string{web, db}},
+
+		"the internal domain itself":     {"corp.example.com_" + web, "{host_A}_{host_B}", []string{"corp.example.com", web}},
+		"different internal domains":     {web + "_" + org, "{host_A}_{host_B}", []string{web, org}},
+		"different domains and two dots": {web + ".." + org, "{host_A}..{host_B}", []string{web, org}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := defaults()
+			o.domains = "corp.example.com,corp.example.org"
+			r, tokens := expect(t, c.in, c.want, o)
+			if tokens == nil {
+				return // already reported
+			}
+			// INV-12: the mapping pairs each name, and not the joined text, with its pseudonym.
+			want := map[string]bool{}
+			for i, original := range c.names {
+				want[original+"\t"+tokens["host_"+string(rune('A'+i))]] = true
+			}
+			got := strings.Split(strings.TrimRight(r.mapping, "\r\n"), "\n")
+			if len(got) != len(want) {
+				t.Errorf("mapping has %d entries, want %d\ninput: %s\nmapping: %q", len(got), len(want), clip(c.in), r.mapping)
+			}
+			for _, line := range got {
+				if !want[strings.TrimRight(line, "\r")] {
+					t.Errorf("unexpected mapping entry %q\ninput: %s", line, clip(c.in))
+				}
+			}
+		})
+	}
+}
