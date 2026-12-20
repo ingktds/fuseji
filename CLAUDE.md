@@ -34,7 +34,7 @@ Split a change in behavior into three sessions, run one after another on the sam
 
 Afterwards the user returns to the spec session, which runs all the checks and, once the user agrees, pushes the branch and creates the pull request.
 
-The spec session must end by giving two prompts, each in its own code block and ready to paste into a new session. Each prompt must stand on its own and include:
+The spec session must end by giving two prompts, each in its own code block and ready to paste into a new session. Write them in the language the user is using, translating the templates if needed. Each prompt must stand on its own and include:
 
 - The branch, the spec file, and the IDs to work on
 - What not to read: `*_test.go` for the implementation session, function bodies for the test session
