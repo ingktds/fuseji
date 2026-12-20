@@ -15,6 +15,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,17 +179,89 @@ func parseDomains(list string) []string {
 	return domains
 }
 
-// resolveUnder makes path absolute and checks that it is under root/directory.
+// maxLinks limits how many symbolic links one path may pass through, so that loops end.
+const maxLinks = 255
+
+// resolveUnder returns the actual location of path, with every symbolic link followed, and checks
+// that it is under root/directory. Callers must use the returned location, not path, so that the
+// file they open is the one that was checked.
 func resolveUnder(root, directory, path, option string) (string, error) {
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
+	// Links above the directory do not matter, so both sides are compared with links followed.
+	root, err := followLinks(root)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot resolve the current directory: %w", option, err)
 	}
-	path = filepath.Clean(path)
-	allowed := filepath.Join(root, directory) + string(filepath.Separator)
-	if !strings.HasPrefix(path, allowed) {
-		return "", fmt.Errorf("%s: %s is outside %s/; to prevent leaks of confidential data, specify a path under %s/", option, path, directory, directory)
+	base := filepath.Join(root, directory)
+	info, err := os.Lstat(base)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%s: cannot check %s/: %w", option, directory, err)
 	}
-	return path, nil
+	if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return "", fmt.Errorf("%s: %s/ is a symbolic link; to prevent leaks of confidential data, make it a real directory", option, directory)
+	}
+
+	full := path
+	if !filepath.IsAbs(full) {
+		// filepath.Join would remove ".." before the links in front of it are followed.
+		full = root + string(filepath.Separator) + full
+	}
+	actual, err := followLinks(full)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot resolve %s: %w", option, path, err)
+	}
+	if !strings.HasPrefix(actual, base+string(filepath.Separator)) {
+		return "", fmt.Errorf("%s: %s is outside %s/ (after following any symbolic links); to prevent leaks of confidential data, specify a path under %s/", option, path, directory, directory)
+	}
+	return actual, nil
+}
+
+// followLinks returns the location an absolute path leads to. Unlike filepath.EvalSymlinks, it
+// accepts components that do not exist yet, including the target of a dangling link.
+func followLinks(path string) (string, error) {
+	current, rest := splitPath(path)
+	links := 0
+	for len(rest) > 0 {
+		name := rest[0]
+		rest = rest[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			current = filepath.Dir(current)
+			continue
+		}
+		next := filepath.Join(current, name)
+		info, err := os.Lstat(next)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			current = next
+			continue
+		}
+		if links++; links > maxLinks {
+			return "", errors.New("too many symbolic links")
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", err
+		}
+		// A relative target starts from the directory that holds the link.
+		if filepath.IsAbs(target) {
+			var names []string
+			current, names = splitPath(target)
+			rest = append(names, rest...)
+		} else {
+			rest = append(strings.Split(filepath.ToSlash(target), "/"), rest...)
+		}
+	}
+	return current, nil
+}
+
+// splitPath splits an absolute path into its root and the names below it.
+func splitPath(path string) (string, []string) {
+	volume := filepath.VolumeName(path)
+	return volume + string(filepath.Separator), strings.Split(filepath.ToSlash(path[len(volume):]), "/")
 }
 
 func formatMapping(entries []masking.MappingEntry) string {
