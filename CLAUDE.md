@@ -24,6 +24,8 @@ All tests live in `cmd/fuseji/main_test.go`. They build the CLI and check it fro
 
 ## Spec first; implementation and tests are written independently
 
+Write the implementation and the tests in separate Claude sessions. A session that has read function bodies must not write tests, and a session that has read `*_test.go` must not change the implementation. If the current session has already read the other side, stop and ask the user to start a new one. Subagents that inherit this conversation (forks) count as the same session.
+
 `docs/specs/test-spec-masker.md` is the source of truth for behavior, and is itself based on `docs/masking-guide.md`. Its IDs (`INV-*` invariants, `EX-*` examples, `EDGE-*` boundary and error cases, `Q-*` decisions) map to the tests. See sections 8 and 9 of the spec for the full rules.
 
 - **When changing the implementation**: do not read or modify `*_test.go`. You may run the tests, but use only the ID, input, expected value, and actual output of a failure. Do not add special cases just to make a test pass.
