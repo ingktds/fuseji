@@ -1,6 +1,6 @@
 package fuseji
 
-// 社内のホスト名（ドメイン名）、AzureのリソースとID、IPアドレスの仮名化。
+// Pseudonymizes internal host names (domain names), Azure resources and IDs, and IP addresses.
 
 import (
 	"net/netip"
@@ -27,10 +27,11 @@ var (
 	ipv4Pattern   = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 )
 
-// notNames は、名前ではない値。
+// notNames holds values that are not names.
 var notNames = map[string]bool{"default": true, "localhost": true, "current": true, "latest": true, "null": true, "none": true, "unknown": true}
 
-// genericNames は一般語。手がかりの箇所だけ仮名にし、ほかの箇所には広げない。
+// genericNames holds generic words. They are pseudonymized only where there is a clue, and not
+// spread to other places.
 var genericNames = map[string]bool{"api": true, "app": true, "web": true, "db": true, "www": true, "mail": true, "nginx": true, "apache": true, "proxy": true, "server": true, "gateway": true, "admin": true, "host": true, "name": true, "ip": true}
 
 func keyValuePattern(keys []string, value string) *regexp.Regexp {
@@ -44,7 +45,7 @@ func keyValuePattern(keys []string, value string) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)(?:` + strings.Join(alternatives, "|") + `)["']?[ \t　]*[=:：][ \t　]*["']?(` + value + `)`)
 }
 
-// names は、見つけたホスト名とAzureのリソース名（値 → 仮名の種類）。
+// names holds the host names and Azure resource names found so far (value → pseudonym kind).
 type names map[string]string
 
 func (n names) add(kind, value string) {
@@ -57,16 +58,16 @@ func (n names) add(kind, value string) {
 	}
 }
 
-// collectNames は、手がかりのある名前を found に集める。
+// collectNames adds names that have a clue to found.
 func (m *Masker) collectNames(found names, line string, columns []cell) {
 	line = shadow(line, " ")
-	// src:fe80::1 の fe80 などを、ホスト名にしない。
+	// Keep parts of addresses, such as fe80 in src:fe80::1, from becoming host names.
 	line = replaceIPv6(line, func(string) string { return "<IP>" })
 	for _, match := range resourceGroupPath.FindAllStringSubmatch(line, -1) {
 		found.add(kindAzureResource, match[1])
 	}
 	for _, match := range providerPath.FindAllStringSubmatch(line, -1) {
-		// 「種類/名前」の繰り返し。
+		// Repeated "type/name" pairs.
 		segments := strings.Split(strings.TrimPrefix(match[1], "/"), "/")
 		for i := 1; i < len(segments); i += 2 {
 			found.add(kindAzureResource, segments[i])
@@ -110,8 +111,8 @@ var (
 	nameToken     = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_.\-]*`)
 )
 
-// cellNames は、"web01 (primary)" のようなセルから名前を取り出す。
-// 区切られた部分ごとの先頭の語と、数字を含む語を名前とする。
+// cellNames extracts names from a cell such as "web01 (primary)".
+// In each separated part, the first word and any word containing a digit count as names.
 func cellNames(field string) []string {
 	var values []string
 	for _, part := range cellSeparator.Split(field, -1) {
@@ -124,7 +125,7 @@ func cellNames(field string) []string {
 	return values
 }
 
-// maskGenericNames は、手がかりの箇所にある一般語の名前を仮名にする。
+// maskGenericNames pseudonymizes generic-word names where there is a clue.
 func (m *Masker) maskGenericNames(line string) string {
 	for _, clue := range []struct {
 		pattern *regexp.Regexp
@@ -145,7 +146,7 @@ func (m *Masker) maskGenericNames(line string) string {
 	return line
 }
 
-// addHost はドットのない短い名前だけを追加する。ドメイン名は、社内ドメインの指定で判定する。
+// addHost adds only short names without dots. Domain names are judged by the internal domains setting.
 func addHost(found names, value string) {
 	value = strings.TrimRight(value, ".")
 	if strings.Contains(value, ".") || strings.Trim(value, "0123456789") == "" {
@@ -162,7 +163,7 @@ type replacer struct {
 	kind    string
 }
 
-// replacers は、長い名前から順に置き換える規則を作る。
+// replacers builds the replacement rules, longest name first.
 func (n names) replacers() []replacer {
 	values := make([]string, 0, len(n))
 	for value := range n {
@@ -181,18 +182,19 @@ func (n names) replacers() []replacer {
 	return list
 }
 
-// domainSuffix は、ドメイン名の末尾に使われるラベル。これ以外で終わる名前は、ファイル名などとみなす。
+// domainSuffix matches labels that end a domain name. Names ending in anything else are treated as
+// file names and the like.
 var domainSuffix = regexp.MustCompile(`(?i)\.(?:com|net|org|edu|gov|info|biz|io|co|jp|cn|kr|tw|hk|sg|th|vn|id|ph|my|in|au|nz|uk|us|ca|mx|br|ar|cl|de|fr|it|es|pt|nl|be|ch|at|se|no|dk|fi|ie|pl|cz|ro|hu|gr|ru|ua|tr|il|za|dev|app|cloud|ai|xyz|top|online|site|tech|me|tv|cc|local|internal|lan|corp|test|example|invalid|onion)$`)
 
 func (r replacer) apply(line string, m *Masker) string {
 	bounds := shadow(line, "~")
 	return replaceSpans(line, r.pattern.FindAllStringIndex(line, -1), func(start, end int) (string, bool) {
-		// "_" と "-" は区切りとして扱う。
+		// "_" and "-" count as boundaries.
 		if start > 0 && isAlphanumeric(bounds[start-1]) || end < len(line) && isAlphanumeric(bounds[end]) {
 			return "", false
 		}
-		// ホスト名は、別のドメイン名の一部なら置き換えない。
-		// リソース名は公開サービスのドメイン名の中でも置き換える。
+		// Do not replace a host name that is part of another domain name.
+		// Resource names are replaced even inside the domain names of public services.
 		if r.kind == kindHost && partOfDomain(bounds, start, end) {
 			return "", false
 		}
@@ -200,7 +202,7 @@ func (r replacer) apply(line string, m *Masker) string {
 	})
 }
 
-// partOfDomain は、範囲を含む語がドメイン名かを判定する。
+// partOfDomain reports whether the word containing the span is a domain name.
 func partOfDomain(line string, start, end int) bool {
 	if strings.Contains(line[start:end], ".") {
 		return false
@@ -223,7 +225,7 @@ func isNameByte(b byte) bool {
 	return b == '_' || b == '-' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
-// replaceSpans は、spans の範囲のうち replace が true を返したものを置き換える。
+// replaceSpans replaces the spans for which replace returns true.
 func replaceSpans(line string, spans [][]int, replace func(start, end int) (string, bool)) string {
 	var builder strings.Builder
 	done := 0
@@ -238,7 +240,7 @@ func replaceSpans(line string, spans [][]int, replace func(start, end int) (stri
 	return builder.String()
 }
 
-// domainSpans は、line の中の domain とそのサブドメインの位置を返す。
+// domainSpans returns the positions of domain and its subdomains in line.
 func domainSpans(line, domain string) [][]int {
 	var spans [][]int
 	bounds := shadow(line, "~")
@@ -267,7 +269,7 @@ func domainSpans(line, domain string) [][]int {
 	}
 }
 
-// asciiLower はバイト位置を変えずに英字を小文字にする。
+// asciiLower lowercases ASCII letters without changing byte offsets.
 func asciiLower(s string) string {
 	b := []byte(s)
 	for i, c := range b {
@@ -296,7 +298,7 @@ func (m *Masker) maskAzureIDs(line string) string {
 		}
 		line = replaceSpans(line, spans, func(start, end int) (string, bool) {
 			value := line[start:end]
-			// 置き換え済みの仮名は除く。
+			// Skip values that are already pseudonyms.
 			if strings.HasPrefix(value, kindAzureID+"_") {
 				return "", false
 			}
@@ -306,12 +308,12 @@ func (m *Masker) maskAzureIDs(line string) string {
 	return line
 }
 
-// replaceIPv6 は line の中のIPv6アドレスを replace の結果に置き換える。
+// replaceIPv6 replaces IPv6 addresses in line with the result of replace.
 func replaceIPv6(line string, replace func(string) string) string {
 	spans := ipv6Candidate.FindAllStringIndex(shadow(line, "~"), -1)
 	return replaceSpans(line, spans, func(from, to int) (string, bool) {
 		word := line[from:to]
-		// "IP:2001:db8::5" のように項目名が続く場合に備え、":" の後ろからも調べる。
+		// Also try from after each ":", in case a key name is attached, as in "IP:2001:db8::5".
 		for i := 0; i < len(word); i++ {
 			if i > 0 && (word[i-1] != ':' || word[i] == ':' || i > 1 && word[i-2] == ':') {
 				continue

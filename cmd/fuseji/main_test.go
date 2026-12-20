@@ -1,11 +1,11 @@
-// このテストは docs/specs/test-spec-masker.md に基づく。
+// These tests are based on docs/specs/test-spec-masker.md.
 //
-// 期待値は仕様書だけを根拠にしている。テストが落ちても期待値を実装に合わせて
-// 変えないこと（仕様書の第8節）。データはすべて架空のもの。
+// Expected values are based only on the spec. If a test fails, do not change the expected value
+// to fit the implementation (section 8 of the spec). All data is fictional.
 //
-// CLI をビルドして外から確かめる。環境変数:
-//   - MASKDATA_BIN: ビルドせず、指定した実行ファイルを使う
-//   - MASKDATA_COVERDIR: カバレッジ計測付きでビルドし、結果をここに出す
+// The tests build the CLI and check it from the outside. Environment variables:
+//   - MASKDATA_BIN: use this executable instead of building one
+//   - MASKDATA_COVERDIR: build with coverage instrumentation and write the results here
 package main_test
 
 import (
@@ -57,12 +57,12 @@ func run(m *testing.M) int {
 	return m.Run()
 }
 
-// ---- 実行の補助 ----
+// ---- Helpers for running the CLI ----
 
 type options struct {
-	key     string // 空なら MASK_KEY を設定しない
-	domains string // 空なら -internal-domains を付けない
-	known   string // 一覧の内容。空なら -known-values を付けない
+	key     string // if empty, MASK_KEY is not set
+	domains string // if empty, -internal-domains is not passed
+	known   string // contents of the list; if empty, -known-values is not passed
 	noMap   bool
 }
 
@@ -76,8 +76,8 @@ type result struct {
 	dir            string
 }
 
-// ファイルの配置はルール文書に従う。入力と一覧は credential-input/、
-// 出力と対応表は credential-output/（いずれもテストごとの一時ディレクトリ内）。
+// Files are placed according to the masking guide: the input and the list in credential-input/,
+// the output and the mapping in credential-output/ (both inside a temporary directory per test).
 const (
 	inFile      = "credential-input/in.log"
 	knownFile   = "credential-input/known.csv"
@@ -163,29 +163,29 @@ func maskWith(t *testing.T, input string, o options) result {
 	return execute(t, dir, o.key, args...)
 }
 
-// mustMask は正常終了を要求する。
+// mustMask requires the run to succeed.
 func mustMask(t *testing.T, input string, o options) result {
 	t.Helper()
 	r := maskWith(t, input, o)
 	if r.code != 0 || !r.hasOut {
-		t.Fatalf("正常終了しない\n入力: %s\n終了コード: %d, 出力ファイル: %v\nstderr: %s", clip(input), r.code, r.hasOut, r.stderr)
+		t.Fatalf("did not succeed\ninput: %s\nexit code: %d, output file: %v\nstderr: %s", clip(input), r.code, r.hasOut, r.stderr)
 	}
 	return r
 }
 
 func clip(s string) string {
 	if len(s) > 600 {
-		return fmt.Sprintf("%q…（全%dバイト）", s[:600], len(s))
+		return fmt.Sprintf("%q… (%d bytes in total)", s[:600], len(s))
 	}
 	return fmt.Sprintf("%q", s)
 }
 
-// ---- 期待値の照合 ----
+// ---- Matching expected values ----
 
 var placeholder = regexp.MustCompile(`\{(ip|host|azres|azid)_([A-Z])\}`)
 
-// match は期待値の {ip_A} などを仮名として照合する。
-// 同じ記号は同じ仮名、違う記号は違う仮名でなければならない。
+// match matches placeholders such as {ip_A} in the expected value against pseudonyms.
+// The same placeholder must be the same pseudonym, and different placeholders different ones.
 func match(want, got string) (map[string]string, error) {
 	var pattern strings.Builder
 	var labels []string
@@ -200,17 +200,17 @@ func match(want, got string) (map[string]string, error) {
 	pattern.WriteString(regexp.QuoteMeta(want[last:]) + `\z`)
 	groups := regexp.MustCompile(pattern.String()).FindStringSubmatch(got)
 	if groups == nil {
-		return nil, errors.New("出力が期待の形と一致しない")
+		return nil, errors.New("output does not match the expected form")
 	}
 	tokens := map[string]string{}
 	owner := map[string]string{}
 	for i, label := range labels {
 		token := groups[i+1]
 		if prev, ok := tokens[label]; ok && prev != token {
-			return nil, fmt.Errorf("%s の仮名が一致しない: %s と %s", label, prev, token)
+			return nil, fmt.Errorf("pseudonyms for %s do not match: %s and %s", label, prev, token)
 		}
 		if prev, ok := owner[token]; ok && prev != label {
-			return nil, fmt.Errorf("%s と %s が同じ仮名 %s", prev, label, token)
+			return nil, fmt.Errorf("%s and %s have the same pseudonym %s", prev, label, token)
 		}
 		tokens[label], owner[token] = token, label
 	}
@@ -222,7 +222,7 @@ func expect(t *testing.T, input, want string, o options) (result, map[string]str
 	r := mustMask(t, input, o)
 	tokens, err := match(want, r.out)
 	if err != nil {
-		t.Errorf("%v\n入力:   %s\n期待値: %s\n実際:   %s", err, clip(input), clip(want), clip(r.out))
+		t.Errorf("%v\ninput: %s\nwant:  %s\ngot:   %s", err, clip(input), clip(want), clip(r.out))
 	}
 	return r, tokens
 }
@@ -231,7 +231,7 @@ func absent(t *testing.T, where, s string, values ...string) {
 	t.Helper()
 	for _, v := range values {
 		if strings.Contains(s, v) {
-			t.Errorf("%s に残ってはいけない値 %q がある: %s", where, v, clip(s))
+			t.Errorf("%s contains value %q, which must not remain: %s", where, v, clip(s))
 		}
 	}
 }
@@ -239,26 +239,26 @@ func absent(t *testing.T, where, s string, values ...string) {
 func mustFail(t *testing.T, r result, mentions ...string) {
 	t.Helper()
 	if r.code == 0 {
-		t.Errorf("終了コードが0（エラーで終了すべき）")
+		t.Errorf("exit code is 0 (should fail)")
 	}
 	if r.hasOut {
-		t.Errorf("出力ファイルが作られた: %s", clip(r.out))
+		t.Errorf("output file was created: %s", clip(r.out))
 	}
 	if r.hasMap {
-		t.Errorf("対応表が作られた")
+		t.Errorf("mapping was created")
 	}
 	message := r.stdout + r.stderr
 	if strings.TrimSpace(message) == "" {
-		t.Errorf("原因が表示されない")
+		t.Errorf("no cause was shown")
 	}
 	for _, m := range mentions {
 		if !strings.Contains(message, m) {
-			t.Errorf("表示に %q がない: %q", m, message)
+			t.Errorf("message does not mention %q: %q", m, message)
 		}
 	}
 }
 
-// ---- 第4節: 入出力の例 ----
+// ---- Section 4: input and output examples ----
 
 const (
 	subscriptionID = "00000000-1111-2222-3333-444444444444"
@@ -301,7 +301,7 @@ func TestSection4Examples(t *testing.T) {
 	}
 }
 
-// ---- 第3節: 不変条件 ----
+// ---- Section 3: invariants ----
 
 func TestINV01Credentials(t *testing.T) {
 	cases := []struct {
@@ -311,19 +311,19 @@ func TestINV01Credentials(t *testing.T) {
 		{"Authorization", "Authorization: Bearer dummyTokenAbc123XyzQrs456", []string{"dummyTokenAbc123XyzQrs456"}},
 		{"token", "token=dummytok-ZZ91827364", []string{"dummytok", "ZZ91827364"}},
 		{"Cookie", "Cookie: session=dummycookie5566778899", []string{"dummycookie5566778899"}},
-		{"DB接続文字列", "postgres://dbuser:Dummy-DbPass-42@192.0.2.5:5432/appdb", []string{"Dummy-DbPass-42"}},
-		{"接続文字列", "Server=tcp:192.0.2.5;User ID=dbuser;Password=Dummy-SqlPass-77;", []string{"Dummy-SqlPass-77"}},
-		{"秘密鍵", "-----BEGIN PRIVATE KEY-----\nZHVtbXlrZXlsaW5lb25lAAAA\nZHVtbXlrZXlsaW5ldHdvBBBB\n-----END PRIVATE KEY-----", []string{"ZHVtbXlrZXlsaW5lb25l", "ZHVtbXlrZXlsaW5ldHdv"}},
+		{"database URL", "postgres://dbuser:Dummy-DbPass-42@192.0.2.5:5432/appdb", []string{"Dummy-DbPass-42"}},
+		{"connection string", "Server=tcp:192.0.2.5;User ID=dbuser;Password=Dummy-SqlPass-77;", []string{"Dummy-SqlPass-77"}},
+		{"private key", "-----BEGIN PRIVATE KEY-----\nZHVtbXlrZXlsaW5lb25lAAAA\nZHVtbXlrZXlsaW5ldHdvBBBB\n-----END PRIVATE KEY-----", []string{"ZHVtbXlrZXlsaW5lb25l", "ZHVtbXlrZXlsaW5ldHdv"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			r := mustMask(t, c.in, defaults())
-			absent(t, "出力", r.out, c.secrets...)
+			absent(t, "output", r.out, c.secrets...)
 			if got, want := strings.Count(r.out, "\n"), strings.Count(c.in, "\n"); got != want {
-				t.Errorf("INV-13: 改行の数 %d, 期待値 %d\n入力: %q\n実際: %q", got, want, c.in, r.out)
+				t.Errorf("INV-13: got %d line breaks, want %d\ninput: %q\ngot: %q", got, want, c.in, r.out)
 			}
 			if !strings.Contains(r.out, "[REDACTED]") {
-				t.Errorf("[REDACTED] がない\n入力: %q\n実際: %q", c.in, r.out)
+				t.Errorf("no [REDACTED]\ninput: %q\ngot: %q", c.in, r.out)
 			}
 		})
 	}
@@ -353,11 +353,11 @@ func TestINV06ConfidentialMarks(t *testing.T) {
 
 func TestINV07SameAcrossRuns(t *testing.T) {
 	_, a := expect(t, "from 203.0.113.10 host=web01", "from {ip_A} host={host_A}", defaults())
-	// 別の入力でも、同じ値と同じ鍵なら同じ仮名。
+	// Same value and same key give the same pseudonym, even in a different input.
 	_, b := expect(t, "別の記録 host=web01\n再び 203.0.113.10", "別の記録 host={host_A}\n再び {ip_A}", defaults())
 	for label, token := range a {
 		if b[label] != token {
-			t.Errorf("%s の仮名が実行ごとに異なる: %q と %q", label, token, b[label])
+			t.Errorf("pseudonym for %s differs between runs: %q and %q", label, token, b[label])
 		}
 	}
 }
@@ -373,22 +373,22 @@ func TestINV09DistinctValuesDistinctTokens(t *testing.T) {
 	seen := map[string]int{}
 	for i, line := range strings.Split(strings.TrimSuffix(r.out, "\n"), "\n") {
 		if !regexp.MustCompile(`\Aip_[0-9A-Za-z]{8}\z`).MatchString(line) {
-			t.Fatalf("%d行目が仮名の形でない: %q", i+1, line)
+			t.Fatalf("line %d is not in the form of a pseudonym: %q", i+1, line)
 		}
 		if prev, ok := seen[line]; ok {
-			t.Fatalf("%d行目と%d行目の異なる値が同じ仮名 %q", prev, i+1, line)
+			t.Fatalf("different values on lines %d and %d have the same pseudonym %q", prev, i+1, line)
 		}
 		seen[line] = i + 1
 	}
 	if len(seen) != 3*254 {
-		t.Errorf("仮名の数 %d, 期待値 %d", len(seen), 3*254)
+		t.Errorf("got %d pseudonyms, want %d", len(seen), 3*254)
 	}
 }
 
 func TestINV10NewMaskerRejectsEmptyKey(t *testing.T) {
 	for _, key := range [][]byte{nil, {}} {
 		if _, err := masking.NewMasker(key); err == nil {
-			t.Errorf("NewMasker(%#v) がエラーにならない", key)
+			t.Errorf("NewMasker(%#v) did not return an error", key)
 		}
 	}
 }
@@ -396,14 +396,14 @@ func TestINV10NewMaskerRejectsEmptyKey(t *testing.T) {
 func TestINV11KeyNeverShown(t *testing.T) {
 	check := func(t *testing.T, r result) {
 		t.Helper()
-		absent(t, "出力", r.out, testKey)
-		absent(t, "対応表", r.mapping, testKey)
-		absent(t, "画面の表示", r.stdout+r.stderr, testKey)
+		absent(t, "output", r.out, testKey)
+		absent(t, "mapping", r.mapping, testKey)
+		absent(t, "console output", r.stdout+r.stderr, testKey)
 	}
-	t.Run("正常", func(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
 		check(t, mustMask(t, "from 203.0.113.10 host=web01", defaults()))
 	})
-	t.Run("エラー", func(t *testing.T) {
+	t.Run("error", func(t *testing.T) {
 		o := defaults()
 		o.domains = ""
 		check(t, maskWith(t, "x", o))
@@ -414,36 +414,36 @@ func TestINV12Mapping(t *testing.T) {
 	originals := []string{"203.0.113.10", "db01.corp.example.com", subscriptionID, "rg-sample", "stsample001"}
 	r := mustMask(t, "203.0.113.10 db01.corp.example.com "+resourceID, defaults())
 	if !r.hasMap {
-		t.Fatal("対応表がない")
+		t.Fatal("no mapping")
 	}
 	tokens := regexp.MustCompile(`(?:ip|host|azres|azid)_[0-9A-Za-z]{8}`).FindAllString(r.out, -1)
 	if len(tokens) != len(originals) {
-		t.Errorf("出力の仮名の数 %d, 期待値 %d: %q", len(tokens), len(originals), r.out)
+		t.Errorf("got %d pseudonyms in the output, want %d: %q", len(tokens), len(originals), r.out)
 	}
 	for _, token := range tokens {
 		if !strings.Contains(r.mapping, token) {
-			t.Errorf("仮名 %q が対応表にない", token)
+			t.Errorf("pseudonym %q is not in the mapping", token)
 		}
 	}
 	for _, o := range originals {
 		if !strings.Contains(r.mapping, o) {
-			t.Errorf("元の値 %q が対応表にない", o)
+			t.Errorf("original value %q is not in the mapping", o)
 		}
 	}
-	absent(t, "出力", r.out, originals...)
+	absent(t, "output", r.out, originals...)
 }
 
 func TestINV13LineBreaks(t *testing.T) {
 	for name, c := range map[string]struct{ in, want string }{
-		"空行と末尾の改行": {"\n\npassword=Dummy-Passw0rd!\n\n", "\n\npassword=[REDACTED]\n\n"},
-		"CRLF":     {"開始\r\n病歴: 架空の病名A\r\n終了\r\n", "開始\r\n病歴: <SENSITIVE>\r\n終了\r\n"},
-		"末尾の改行なし":  {"a\nb", "a\nb"},
+		"empty lines and trailing line break": {"\n\npassword=Dummy-Passw0rd!\n\n", "\n\npassword=[REDACTED]\n\n"},
+		"CRLF":                                {"開始\r\n病歴: 架空の病名A\r\n終了\r\n", "開始\r\n病歴: <SENSITIVE>\r\n終了\r\n"},
+		"no trailing line break":              {"a\nb", "a\nb"},
 	} {
 		t.Run(name, func(t *testing.T) { expect(t, c.in, c.want, defaults()) })
 	}
 }
 
-// 推奨。
+// Recommended, not required.
 func TestINV14Timestamps(t *testing.T) {
 	in := "2026-01-02 03:04:05 開始\n2026-01-02T03:04:05.123+09:00 継続\n[02/Jan/2026:03:04:05 +0900] 終了\n"
 	expect(t, in, in, defaults())
@@ -458,38 +458,38 @@ func TestINV19SpreadsBothDirections(t *testing.T) {
 	expect(t, "stsample001を確認\n"+resourceID, "{azres_A}を確認\n/subscriptions/{azid_A}/resourceGroups/{azres_B}/providers/Microsoft.Storage/storageAccounts/{azres_A}", defaults())
 }
 
-// ---- 第5節: 境界値・異常系 ----
+// ---- Section 5: boundary and error cases ----
 
 func TestEDGE01Empty(t *testing.T) {
 	r := mustMask(t, "", defaults())
 	if r.out != "" {
-		t.Errorf("出力が空でない: %q", r.out)
+		t.Errorf("output is not empty: %q", r.out)
 	}
 	if regexp.MustCompile(`(ip|host|azres|azid)_[0-9A-Za-z]{8}`).MatchString(r.mapping) {
-		t.Errorf("対応表に項目がある: %q", r.mapping)
+		t.Errorf("mapping has entries: %q", r.mapping)
 	}
 }
 
 func TestEDGE02LongLine(t *testing.T) {
 	filler := strings.Repeat("ok ", 1<<20/6)
-	// 引用符のない値は、次の「項目名=」の手前まで（INV-01）。
+	// An unquoted value ends before the next "key=" (INV-01).
 	in := filler + "password=Dummy-Passw0rd! next=" + filler + "203.0.113.10"
 	expect(t, in, filler+"password=[REDACTED] next="+filler+"{ip_A}", defaults())
 }
 
 func TestEDGE03NotUTF8(t *testing.T) {
-	// Shift_JIS の「氏名: 」に相当するバイト列。
+	// The bytes of "氏名: " (name) in Shift_JIS.
 	mustFail(t, maskWith(t, "\x8e\x81\x96\xbc: dummy\n", defaults()))
 }
 
 func TestEDGE04NoKey(t *testing.T) {
-	// 未指定と空は、どちらも MASK_KEY がない状態と、空を設定した状態で確かめる。
-	t.Run("未指定", func(t *testing.T) {
+	// Check both cases: MASK_KEY not set at all, and set to an empty value.
+	t.Run("not set", func(t *testing.T) {
 		o := defaults()
 		o.key = ""
 		mustFail(t, maskWith(t, "x", o), "MASK_KEY")
 	})
-	t.Run("空", func(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
 		t.Setenv("MASK_KEY", "")
 		dir := workDir(t)
 		write(t, filepath.Join(dir, inFile), "x")
@@ -501,24 +501,24 @@ func TestEDGE04NoKey(t *testing.T) {
 		}
 		out, err := cmd.CombinedOutput()
 		if err == nil {
-			t.Error("エラーで終了しない")
+			t.Error("did not exit with an error")
 		}
 		if _, ok := read(t, filepath.Join(dir, outFile)); ok {
-			t.Error("出力ファイルが作られた")
+			t.Error("output file was created")
 		}
 		if !strings.Contains(string(out), "MASK_KEY") {
-			t.Errorf("表示に MASK_KEY がない: %q", out)
+			t.Errorf("message does not mention MASK_KEY: %q", out)
 		}
 	})
 }
 
 func TestEDGE06NoInternalDomains(t *testing.T) {
-	t.Run("未指定", func(t *testing.T) {
+	t.Run("not set", func(t *testing.T) {
 		o := defaults()
 		o.domains = ""
 		mustFail(t, maskWith(t, "x", o), "-internal-domains")
 	})
-	t.Run("空", func(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
 		dir := workDir(t)
 		write(t, filepath.Join(dir, inFile), "x")
 		mustFail(t, execute(t, dir, testKey, "-in", inFile, "-out", outFile, "-map", mapFile, "-internal-domains", ""), "-internal-domains")
@@ -527,8 +527,8 @@ func TestEDGE06NoInternalDomains(t *testing.T) {
 
 func TestEDGE07MissingInOrOut(t *testing.T) {
 	for name, args := range map[string][]string{
-		"inなし":  {"-out", outFile, "-map", mapFile, "-internal-domains", domains},
-		"outなし": {"-in", inFile, "-map", mapFile, "-internal-domains", domains},
+		"no in":  {"-out", outFile, "-map", mapFile, "-internal-domains", domains},
+		"no out": {"-in", inFile, "-map", mapFile, "-internal-domains", domains},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := workDir(t)
@@ -559,7 +559,7 @@ func TestEDGE09NoMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := strings.Join(names, ","), inFile+","+outFile; got != want {
-		t.Errorf("ファイル %s, 期待値 %s", got, want)
+		t.Errorf("got files %s, want %s", got, want)
 	}
 }
 
@@ -583,10 +583,10 @@ func TestEDGE12SameKeySameResult(t *testing.T) {
 	first, _ := expect(t, rerunInput, rerunWant, defaults())
 	second := mustMask(t, rerunInput, defaults())
 	if first.out != second.out {
-		t.Errorf("出力が異なる\n1回目: %q\n2回目: %q", first.out, second.out)
+		t.Errorf("outputs differ\nfirst:  %q\nsecond: %q", first.out, second.out)
 	}
 	if first.mapping != second.mapping {
-		t.Errorf("対応表が異なる\n1回目: %q\n2回目: %q", first.mapping, second.mapping)
+		t.Errorf("mappings differ\nfirst:  %q\nsecond: %q", first.mapping, second.mapping)
 	}
 }
 
@@ -594,11 +594,11 @@ func TestEDGE13DifferentKey(t *testing.T) {
 	_, a := expect(t, rerunInput, rerunWant, defaults())
 	o := defaults()
 	o.key = otherKey
-	// 同じ期待の形に一致することで、仮名以外が同じであることを確かめる。
+	// Matching the same expected form shows that everything except the pseudonyms is the same.
 	_, b := expect(t, rerunInput, rerunWant, o)
 	for label, token := range a {
 		if b[label] == token {
-			t.Errorf("%s の仮名が鍵を変えても同じ: %q", label, token)
+			t.Errorf("pseudonym for %s is the same with a different key: %q", label, token)
 		}
 	}
 }
@@ -620,21 +620,21 @@ func TestINV01QuotedCredentials(t *testing.T) {
 		in      string
 		secrets []string
 	}{
-		"二重引用符":        {`password="Dummy pass phrase"`, []string{"Dummy", "phrase"}},
-		"JSON":         {`{"password": "Dummy,pa;ss&word"}`, []string{"Dummy", "pa;ss", "&word"}},
-		"閉じていない引用符":    {`password='Dummy unterminated secret`, []string{"Dummy", "unterminated", "secret"}},
-		"接続文字列の引用符":    {`Password="Dummy;Sql Pass";Server=x`, []string{"Dummy", "Sql Pass"}},
-		"閉じていない秘密鍵":    {"-----BEGIN PRIVATE KEY-----\nZHVtbXlBQUFB\nZHVtbXlCQkJC", []string{"ZHVtbXlBQUFB", "ZHVtbXlCQkJC"}},
-		"秘密鍵と同じ行に続く内容": {"-----BEGIN PRIVATE KEY-----ZHVtbXlBQUFB-----END PRIVATE KEY----- password=Dummy-Passw0rd!", []string{"ZHVtbXlBQUFB", "Dummy-Passw0rd"}},
+		"double quotes":               {`password="Dummy pass phrase"`, []string{"Dummy", "phrase"}},
+		"JSON":                        {`{"password": "Dummy,pa;ss&word"}`, []string{"Dummy", "pa;ss", "&word"}},
+		"unclosed quote":              {`password='Dummy unterminated secret`, []string{"Dummy", "unterminated", "secret"}},
+		"quotes in connection string": {`Password="Dummy;Sql Pass";Server=x`, []string{"Dummy", "Sql Pass"}},
+		"unclosed private key":        {"-----BEGIN PRIVATE KEY-----\nZHVtbXlBQUFB\nZHVtbXlCQkJC", []string{"ZHVtbXlBQUFB", "ZHVtbXlCQkJC"}},
+		"content after private key on the same line": {"-----BEGIN PRIVATE KEY-----ZHVtbXlBQUFB-----END PRIVATE KEY----- password=Dummy-Passw0rd!", []string{"ZHVtbXlBQUFB", "Dummy-Passw0rd"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := mustMask(t, c.in, defaults())
-			absent(t, "出力", r.out, c.secrets...)
+			absent(t, "output", r.out, c.secrets...)
 			if !strings.Contains(r.out, "[REDACTED]") {
-				t.Errorf("[REDACTED] がない: %q", r.out)
+				t.Errorf("no [REDACTED]: %q", r.out)
 			}
 			if got, want := strings.Count(r.out, "\n"), strings.Count(c.in, "\n"); got != want {
-				t.Errorf("INV-13: 改行の数 %d, 期待値 %d", got, want)
+				t.Errorf("INV-13: got %d line breaks, want %d", got, want)
 			}
 		})
 	}
@@ -656,25 +656,25 @@ func TestINV13MaskText(t *testing.T) {
 	}
 	got := m.MaskText("前\npassword=Dummy-Passw0rd!\n後\n")
 	if want := "前\npassword=[REDACTED]\n後\n"; got != want {
-		t.Errorf("MaskText: 期待値 %q, 実際 %q", want, got)
+		t.Errorf("MaskText: want %q, got %q", want, got)
 	}
 }
 
 func TestINV20MyNumberWithoutClue(t *testing.T) {
 	expect(t, "123456789018 と 987654321093 を受領", "<MYNUMBER> と <MYNUMBER> を受領", defaults())
-	// 検査用数字が合わないもの。
+	// The check digit does not match.
 	expect(t, "123456789012 を受領", "123456789012 を受領", defaults())
 }
 
 func TestEDGE16OutsideDirectories(t *testing.T) {
-	const original = "架空の既存の内容"
+	const original = "fictional existing content"
 	for name, c := range map[string]struct{ option, path string }{
-		"in":           {"-in", "outside.log"},
-		"known-values": {"-known-values", "outside.csv"},
-		"out":          {"-out", "outside.log"},
-		"map":          {"-map", "outside.tsv"},
-		"outの親参照":      {"-out", "credential-output/../escape.log"},
-		"mapの親参照":      {"-map", "credential-output/../escape.tsv"},
+		"in":                      {"-in", "outside.log"},
+		"known-values":            {"-known-values", "outside.csv"},
+		"out":                     {"-out", "outside.log"},
+		"map":                     {"-map", "outside.tsv"},
+		"parent reference in out": {"-out", "credential-output/../escape.log"},
+		"parent reference in map": {"-map", "credential-output/../escape.tsv"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := workDir(t)
@@ -688,7 +688,7 @@ func TestEDGE16OutsideDirectories(t *testing.T) {
 			}
 			mustFail(t, execute(t, dir, testKey, args...), c.option)
 			if got, _ := read(t, filepath.Join(dir, c.path)); got != original {
-				t.Errorf("指定先が変わった: %q", got)
+				t.Errorf("target file was changed: %q", got)
 			}
 		})
 	}
@@ -702,9 +702,9 @@ func TestEDGE17SameOutAndMap(t *testing.T) {
 
 func TestEDGE18MalformedKnownValues(t *testing.T) {
 	for name, list := range map[string]string{
-		"区切りがない": "web01\n",
-		"未知の種類":  "other,web01\n",
-		"値が空":    "host,\n",
+		"no separator": "web01\n",
+		"unknown kind": "other,web01\n",
+		"empty value":  "host,\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := defaults()
@@ -716,8 +716,8 @@ func TestEDGE18MalformedKnownValues(t *testing.T) {
 
 func TestEDGE19WriteFailure(t *testing.T) {
 	for name, c := range map[string]struct{ out, mapping string }{
-		"出力先がない":   {"credential-output/none/out.log", mapFile},
-		"対応表の先がない": {outFile, "credential-output/none/map.tsv"},
+		"no output directory":  {"credential-output/none/out.log", mapFile},
+		"no mapping directory": {outFile, "credential-output/none/map.tsv"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := workDir(t)
@@ -728,7 +728,7 @@ func TestEDGE19WriteFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, e := range left {
-				t.Errorf("ファイルが残った: %s", e.Name())
+				t.Errorf("file was left behind: %s", e.Name())
 			}
 		})
 	}
@@ -743,7 +743,7 @@ func TestINV14CompactTimestamps(t *testing.T) {
 	expect(t, in, in, defaults())
 }
 
-// CSVの列名も項目名（手がかり）にあたる。
+// CSV column names also count as keys (clues).
 func TestINV15And17CSVColumns(t *testing.T) {
 	expect(t, "host,tenantId\nweb01,aaaaaaaa-0000-0000-0000-000000000001\nweb01を確認",
 		"host,tenantId\n{host_A},{azid_A}\n{host_A}を確認", defaults())
@@ -756,13 +756,13 @@ func TestINV02Birthdate(t *testing.T) {
 
 func TestINV17GUIDWithoutClue(t *testing.T) {
 	for name, c := range map[string]struct{ in, want string }{
-		"英字を含む": {"1f2e3d4c-5b6a-4788-9a0b-c1d2e3f4a5b6 を確認", "{azid_A} を確認"},
-		"数字だけ":  {"11111111-2222-3333-4444-555555555555 を確認", "{azid_A} を確認"},
-		"一貫性と区別": {
+		"with letters": {"1f2e3d4c-5b6a-4788-9a0b-c1d2e3f4a5b6 を確認", "{azid_A} を確認"},
+		"digits only":  {"11111111-2222-3333-4444-555555555555 を確認", "{azid_A} を確認"},
+		"consistent and distinct": {
 			"aaaaaaaa-0000-0000-0000-000000000001 aaaaaaaa-0000-0000-0000-000000000002 aaaaaaaa-0000-0000-0000-000000000001",
 			"{azid_A} {azid_B} {azid_A}",
 		},
-		"セッションID": {"sessionId=1f2e3d4c-5b6a-4788-9a0b-c1d2e3f4a5b6", "sessionId={azid_A}"},
+		"session ID": {"sessionId=1f2e3d4c-5b6a-4788-9a0b-c1d2e3f4a5b6", "sessionId={azid_A}"},
 	} {
 		t.Run(name, func(t *testing.T) { expect(t, c.in, c.want, defaults()) })
 	}
@@ -770,8 +770,8 @@ func TestINV17GUIDWithoutClue(t *testing.T) {
 
 func TestINV16PublicDomainIsNotAClue(t *testing.T) {
 	const in = "https://stsample001.blob.core.windows.net/ と kv-sample.vault.azure.net に接続"
-	t.Run("手がかりなし", func(t *testing.T) { expect(t, in, in, defaults()) })
-	t.Run("一覧にある", func(t *testing.T) {
+	t.Run("no clue", func(t *testing.T) { expect(t, in, in, defaults()) })
+	t.Run("in the list", func(t *testing.T) {
 		o := defaults()
 		o.known = "azres,stsample001\nazres,kv-sample\n"
 		expect(t, in, "https://{azres_A}.blob.core.windows.net/ と {azres_B}.vault.azure.net に接続", o)
@@ -779,27 +779,27 @@ func TestINV16PublicDomainIsNotAClue(t *testing.T) {
 }
 
 var irregularRows = map[string]string{
-	"末尾に余分なカンマ":  "山田太郎,要再検査,",
-	"末尾に余分な列":    "山田太郎,要再検査,備考",
-	"列が少ない":      "山田太郎,要再検査",
-	"引用符が閉じていない": "\"山田太郎,要再検査,x",
+	"extra trailing comma":  "山田太郎,要再検査,",
+	"extra trailing column": "山田太郎,要再検査,備考",
+	"too few columns":       "山田太郎,要再検査",
+	"unclosed quote":        "\"山田太郎,要再検査,x",
 }
 
 func irregularCSV(name string) string {
 	header := "氏名,健康診断結果"
-	if name == "列が少ない" {
+	if name == "too few columns" {
 		header = "氏名,健康診断結果,備考"
 	}
 	return header + "\n" + irregularRows[name]
 }
 
-// EDGE-05 は、列数の違う行（EDGE-20）で起こせる。
+// EDGE-05 can be triggered by a row with a different number of columns (EDGE-20).
 func TestEDGE05And20IrregularCSVRow(t *testing.T) {
 	for name := range irregularRows {
 		t.Run(name, func(t *testing.T) {
 			r := maskWith(t, irregularCSV(name), defaults())
-			mustFail(t, r, "2行目")
-			absent(t, "画面の表示", r.stdout+r.stderr, "山田太郎", "要再検査")
+			mustFail(t, r, "line 2")
+			absent(t, "console output", r.stdout+r.stderr, "山田太郎", "要再検査")
 		})
 	}
 }
@@ -812,9 +812,9 @@ func TestEDGE20MaskText(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := m.MaskText(irregularCSV(name))
-			absent(t, "MaskText の結果", got, "山田太郎", "要再検査")
+			absent(t, "MaskText result", got, "山田太郎", "要再検査")
 			if strings.Count(got, "\n") != 1 {
-				t.Errorf("改行の数が変わった: %q", got)
+				t.Errorf("number of line breaks changed: %q", got)
 			}
 		})
 	}
@@ -822,9 +822,9 @@ func TestEDGE20MaskText(t *testing.T) {
 
 func TestEDGE20TableEnds(t *testing.T) {
 	for name, c := range map[string]struct{ in, want string }{
-		"空行":      {"氏名,健康診断結果\n山田太郎,要再検査\n\na,b,c", "氏名,健康診断結果\n<NAME>,<SENSITIVE>\n\na,b,c"},
-		"カンマのない行": {"氏名,健康診断結果\n山田太郎,要再検査\n以上\na,b,c", "氏名,健康診断結果\n<NAME>,<SENSITIVE>\n以上\na,b,c"},
-		"対象の列がない": {"a,b\n1,2,3", "a,b\n1,2,3"},
+		"empty line":         {"氏名,健康診断結果\n山田太郎,要再検査\n\na,b,c", "氏名,健康診断結果\n<NAME>,<SENSITIVE>\n\na,b,c"},
+		"line without comma": {"氏名,健康診断結果\n山田太郎,要再検査\n以上\na,b,c", "氏名,健康診断結果\n<NAME>,<SENSITIVE>\n以上\na,b,c"},
+		"no target column":   {"a,b\n1,2,3", "a,b\n1,2,3"},
 	} {
 		t.Run(name, func(t *testing.T) { expect(t, c.in, c.want, defaults()) })
 	}
@@ -832,10 +832,10 @@ func TestEDGE20TableEnds(t *testing.T) {
 
 func TestINV01UnquotedValueRange(t *testing.T) {
 	for name, c := range map[string]struct{ in, want string }{
-		"行末まで":         {"password=Dummy pass phrase\n次の行", "password=[REDACTED]\n次の行"},
-		"次の項目名の手前まで":   {"password=Dummy pass phrase user=x1", "password=[REDACTED] user=x1"},
-		"URLのクエリは&まで":  {"GET /login?password=Dummy1&page=2", "GET /login?password=[REDACTED]&page=2"},
-		"URLのクエリは空白まで": {"GET /login?password=Dummy1 200", "GET /login?password=[REDACTED] 200"},
+		"to end of line":        {"password=Dummy pass phrase\n次の行", "password=[REDACTED]\n次の行"},
+		"before next key":       {"password=Dummy pass phrase user=x1", "password=[REDACTED] user=x1"},
+		"URL query up to &":     {"GET /login?password=Dummy1&page=2", "GET /login?password=[REDACTED]&page=2"},
+		"URL query up to space": {"GET /login?password=Dummy1 200", "GET /login?password=[REDACTED] 200"},
 	} {
 		t.Run(name, func(t *testing.T) { expect(t, c.in, c.want, defaults()) })
 	}
@@ -853,58 +853,58 @@ func TestINV19GenericWords(t *testing.T) {
 	expect(t, "nginx を再起動", "{host_A} を再起動", o)
 }
 
-// maskedAway は、正常に終了し、values が出力に残らないことを確かめる。
+// maskedAway checks that the run succeeds and that values do not remain in the output.
 func maskedAway(t *testing.T, input string, values ...string) result {
 	t.Helper()
 	r := mustMask(t, input, defaults())
-	absent(t, "出力", r.out, values...)
+	absent(t, "output", r.out, values...)
 	if got, want := strings.Count(r.out, "\n"), strings.Count(input, "\n"); got != want {
-		t.Errorf("INV-13: 改行の数 %d, 期待値 %d: %q", got, want, r.out)
+		t.Errorf("INV-13: got %d line breaks, want %d: %q", got, want, r.out)
 	}
 	return r
 }
 
-// ---- レビューで見つかった漏えい ----
+// ---- Leaks found in review ----
 
 func TestEDGE20UnclosedQuoteWithMatchingColumns(t *testing.T) {
 	for name, in := range map[string]string{
-		"複数行のセル":    "氏名,健康診断結果,メモ\n山田太郎,要再検査,\"1行目\n2行目\"\n佐藤花子,要精密検査,なし",
-		"閉じていない引用符": "氏名,健康診断結果\n山田太郎,\"要再検査\n以上\n佐藤花子,要精密検査",
+		"multi-line cell": "氏名,健康診断結果,メモ\n山田太郎,要再検査,\"1行目\n2行目\"\n佐藤花子,要精密検査,なし",
+		"unclosed quote":  "氏名,健康診断結果\n山田太郎,\"要再検査\n以上\n佐藤花子,要精密検査",
 	} {
 		t.Run(name, func(t *testing.T) {
-			mustFail(t, maskWith(t, in, defaults()), "2行目")
+			mustFail(t, maskWith(t, in, defaults()), "line 2")
 		})
 		t.Run(name+"/MaskText", func(t *testing.T) {
 			m, err := masking.NewMasker([]byte(testKey))
 			if err != nil {
 				t.Fatal(err)
 			}
-			absent(t, "MaskText の結果", m.MaskText(in), "山田太郎", "要再検査", "佐藤花子", "要精密検査")
+			absent(t, "MaskText result", m.MaskText(in), "山田太郎", "要再検査", "佐藤花子", "要精密検査")
 		})
 	}
 }
 
-// 列がずれた行は、伏せる対象の列以外も含めて行全体を伏せる。
+// A misaligned row is redacted entirely, including columns that are not targets.
 func TestEDGE20MaskTextRedactsWholeLine(t *testing.T) {
 	m, err := masking.NewMasker([]byte(testKey))
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := m.MaskText("氏名,健康診断結果\n山田太郎,要再検査,目印XYZ")
-	absent(t, "MaskText の結果", got, "山田太郎", "要再検査", "目印XYZ")
+	absent(t, "MaskText result", got, "山田太郎", "要再検査", "目印XYZ")
 }
 
 func TestINV02_05_15_17NextToUnderscore(t *testing.T) {
 	const guid = "abcdefab-abcd-abcd-abcd-abcdefabcdef"
 	for name, c := range map[string]struct{ in, value string }{
-		"INV-05 後ろ": {"203.0.113.10_access.log", "203.0.113.10"},
-		"INV-05 前":  {"file=log_203.0.113.10", "203.0.113.10"},
-		"INV-17 前":  {"sub_" + guid, guid},
-		"INV-17 後ろ": {guid + "_audit", guid},
-		"INV-17 数字": {"sub_" + subscriptionID, "00000000-1111-2222"},
-		"INV-02 後ろ": {"090-0000-0000_memo", "090-0000-0000"},
-		"INV-02 前":  {"tel_090-0000-0000", "090-0000-0000"},
-		"INV-15・19": {"web01.corp.example.com_access.log", "web01.corp.example.com"},
+		"INV-05 after":  {"203.0.113.10_access.log", "203.0.113.10"},
+		"INV-05 before": {"file=log_203.0.113.10", "203.0.113.10"},
+		"INV-17 before": {"sub_" + guid, guid},
+		"INV-17 after":  {guid + "_audit", guid},
+		"INV-17 digits": {"sub_" + subscriptionID, "00000000-1111-2222"},
+		"INV-02 after":  {"090-0000-0000_memo", "090-0000-0000"},
+		"INV-02 before": {"tel_090-0000-0000", "090-0000-0000"},
+		"INV-15 and 19": {"web01.corp.example.com_access.log", "web01.corp.example.com"},
 	} {
 		t.Run(name, func(t *testing.T) { maskedAway(t, c.in, c.value) })
 	}
@@ -915,12 +915,12 @@ func TestINV01ValuesWithBracketsAndQuotes(t *testing.T) {
 		in      string
 		secrets []string
 	}{
-		"山括弧":         {"password=<Dummy-Passw0rd>", []string{"Dummy-Passw0rd"}},
-		"置換後の表記に続く文字": {"password=[REDACTED]tail99", []string{"tail99"}},
-		"角括弧で始まる":     {"password=[Du]mmy-Passw0rd", []string{"mmy-Passw0rd"}},
-		"波括弧で始まる":     {"password={Du}mmyPass", []string{"mmyPass"}},
-		"引用符の後に続く文字":  {`password="Du"mmyPass`, []string{"mmyPass"}},
-		"途中の引用符と空白":   {"api_key=Dum' myKey99", []string{"Dum'", "myKey99"}},
+		"angle brackets":                {"password=<Dummy-Passw0rd>", []string{"Dummy-Passw0rd"}},
+		"characters after replacement":  {"password=[REDACTED]tail99", []string{"tail99"}},
+		"starts with square bracket":    {"password=[Du]mmy-Passw0rd", []string{"mmy-Passw0rd"}},
+		"starts with curly brace":       {"password={Du}mmyPass", []string{"mmyPass"}},
+		"characters after quotes":       {`password="Du"mmyPass`, []string{"mmyPass"}},
+		"quote and space in the middle": {"api_key=Dum' myKey99", []string{"Dum'", "myKey99"}},
 	} {
 		t.Run(name, func(t *testing.T) { maskedAway(t, c.in, c.secrets...) })
 	}
@@ -930,11 +930,11 @@ func TestINV02And04ValuesInAngleBrackets(t *testing.T) {
 	maskedAway(t, "氏名,健康診断結果\n<山田太郎>,<要再検査>\n\n氏名: <佐藤花子>", "山田太郎", "要再検査", "佐藤花子")
 }
 
-// 列も引用符も正しいCSVなので、正常に終了して値が残らないことを求める。
+// The columns and quotes of this CSV are valid, so it must succeed without leaving the values.
 func TestINV01_02_04SecretsInQuotedCSVCell(t *testing.T) {
 	for name, in := range map[string]string{
-		"Cookie": "メモ,氏名,健康診断結果\n\"Cookie: sid=dummy1\",山田太郎,要再検査",
-		"接続文字列":  "メモ,氏名,健康診断結果\n\"connection_string=Server=x;Password=Dummy-SqlPass-77\",山田太郎,要再検査",
+		"Cookie":            "メモ,氏名,健康診断結果\n\"Cookie: sid=dummy1\",山田太郎,要再検査",
+		"connection string": "メモ,氏名,健康診断結果\n\"connection_string=Server=x;Password=Dummy-SqlPass-77\",山田太郎,要再検査",
 	} {
 		t.Run(name, func(t *testing.T) {
 			maskedAway(t, in, "dummy1", "Dummy-SqlPass-77", "山田太郎", "要再検査")
@@ -946,17 +946,17 @@ func TestINV19SpreadsIntoFileNames(t *testing.T) {
 	maskedAway(t, "host=web01\nweb01.log.1 と web01.conf を確認", "web01")
 }
 
-// ---- ミューテーションテストで確認できていなかった漏えい箇所 ----
+// ---- Possible leaks that mutation testing showed were not covered ----
 
 func TestINV11KeyInInput(t *testing.T) {
 	r := maskedAway(t, "設定値は "+testKey+" です", testKey)
-	absent(t, "対応表", r.mapping, testKey)
+	absent(t, "mapping", r.mapping, testKey)
 }
 
 func TestINV01URLSignatureAndAccountKey(t *testing.T) {
 	for name, c := range map[string]struct{ in, secret string }{
-		"SASの署名":     {"https://stsample001.blob.core.windows.net/c/b?sv=2024-01-01&sig=DummySig%2Babc123%3D", "DummySig"},
-		"AccountKey": {"DefaultEndpointsProtocol=https;AccountName=stsample001;AccountKey=RHVtbXlBY2NvdW50S2V5OTk=;", "RHVtbXlBY2NvdW50S2V5"},
+		"SAS signature": {"https://stsample001.blob.core.windows.net/c/b?sv=2024-01-01&sig=DummySig%2Babc123%3D", "DummySig"},
+		"AccountKey":    {"DefaultEndpointsProtocol=https;AccountName=stsample001;AccountKey=RHVtbXlBY2NvdW50S2V5OTk=;", "RHVtbXlBY2NvdW50S2V5"},
 	} {
 		t.Run(name, func(t *testing.T) { maskedAway(t, c.in, c.secret) })
 	}
@@ -971,13 +971,13 @@ func TestINV15And16CSVNameColumns(t *testing.T) {
 	expect(t, "host,resourceGroup\nweb01,rg-sample", "host,resourceGroup\n{host_A},{azres_A}", defaults())
 }
 
-// 公開されている試験用のカード番号。
+// Publicly available test card numbers.
 func TestINV02CardLengths(t *testing.T) {
 	for name, number := range map[string]string{
-		"13桁": "4222222222222",
-		"14桁": "30569309025904",
-		"15桁": "378282246310005",
-		"16桁": "5555555555554444",
+		"13 digits": "4222222222222",
+		"14 digits": "30569309025904",
+		"15 digits": "378282246310005",
+		"16 digits": "5555555555554444",
 	} {
 		t.Run(name, func(t *testing.T) {
 			expect(t, "番号 "+number+" を確認", "番号 <CARD_NUMBER> を確認", defaults())
@@ -987,24 +987,24 @@ func TestINV02CardLengths(t *testing.T) {
 
 func TestINV05IPv6Forms(t *testing.T) {
 	for name, c := range map[string]struct{ in, address string }{
-		"省略なし":     {"2001:0db8:0000:0000:0000:0000:0000:0001 から接続", "2001:0db8"},
-		"末尾を省略":    {"2001:db8:: から接続", "2001:db8"},
-		"ループバック以外": {"::2001:db8 から接続", "2001:db8"},
-		"IPv4の写像":  {"::ffff:192.0.2.1 から接続", "192.0.2.1"},
-		"角括弧とポート":  {"[2001:db8::1]:443 に接続", "2001:db8"},
-		"項目名の直後":   {"src=2001:db8::1", "2001:db8"},
-		"文末の句点":    {"接続元は2001:db8::1。", "2001:db8"},
+		"not abbreviated":              {"2001:0db8:0000:0000:0000:0000:0000:0001 から接続", "2001:0db8"},
+		"abbreviated end":              {"2001:db8:: から接続", "2001:db8"},
+		"leading ::, not loopback":     {"::2001:db8 から接続", "2001:db8"},
+		"IPv4-mapped":                  {"::ffff:192.0.2.1 から接続", "192.0.2.1"},
+		"brackets and port":            {"[2001:db8::1]:443 に接続", "2001:db8"},
+		"right after key":              {"src=2001:db8::1", "2001:db8"},
+		"full stop at end of sentence": {"接続元は2001:db8::1。", "2001:db8"},
 	} {
 		t.Run(name, func(t *testing.T) { maskedAway(t, c.in, c.address) })
 	}
 }
 
-// 検査用数字が0になる番号（11桁の部分の余りが1以下）。
+// A number whose check digit is 0 (the remainder for the first 11 digits is 1 or less).
 func TestINV20CheckDigitZero(t *testing.T) {
 	expect(t, "100000000030 を受領", "<MYNUMBER> を受領", defaults())
 }
 
-// `.` を区切りにしても、攻撃元のドメイン名は変えない。
+// Even though `.` is a boundary, attacker domain names are not changed.
 func TestINV15And19AttackerDomainUnchanged(t *testing.T) {
 	expect(t, "host=web01\nweb01.attacker.example.net に接続", "host={host_A}\nweb01.attacker.example.net に接続", defaults())
 }
@@ -1016,43 +1016,43 @@ func TestINV04SystemFailureIsNotSensitive(t *testing.T) {
 			expect(t, in, in, defaults())
 		})
 	}
-	t.Run("CSVの列", func(t *testing.T) {
+	t.Run("CSV column", func(t *testing.T) {
 		const in = "時間帯,システム障害\n午前,DBの停止"
 		expect(t, in, in, defaults())
 	})
-	// 前に上の語が付かない「障害」は、心身の機能の障害として扱う。
-	t.Run("心身の障害", func(t *testing.T) {
+	// Without one of the words above before it, "障害" is treated as a physical or mental disability.
+	t.Run("disability", func(t *testing.T) {
 		expect(t, "障害: 架空の視覚の障害", "障害: <SENSITIVE>", defaults())
 	})
 }
 
-// 1767323045008 は、カード番号の検査を通る13桁のエポックミリ秒（架空の時刻）。
+// 1767323045008 is a 13-digit epoch-millisecond value (a fictional time) that passes the card number check.
 func TestINV14EpochMilliseconds(t *testing.T) {
 	const millis = "1767323045008"
-	t.Run("手がかりなし", func(t *testing.T) {
+	t.Run("no clue", func(t *testing.T) {
 		in := "ts=" + millis + " 開始\n" + millis + " 終了"
 		expect(t, in, in, defaults())
 	})
-	t.Run("カード番号の項目名あり", func(t *testing.T) {
+	t.Run("with card number key", func(t *testing.T) {
 		expect(t, "カード番号: "+millis, "カード番号: <CARD_NUMBER>", defaults())
 	})
 }
 
-// 引用符が閉じるまでの行は、カンマがなくても空行でも、表の中として扱う。
+// Lines before the quote closes are treated as inside the table, even if empty or without a comma.
 func TestEDGE20LinesInsideUnclosedQuote(t *testing.T) {
 	const header = "氏名,健康診断結果\n"
 	for name, rows := range map[string]string{
-		"カンマのない行":    "山田太郎,\"要再検査\nカンマなし\n佐藤花子,要精密検査\"",
-		"空行":         "山田太郎,\"要再検査\n\n佐藤花子,要精密検査\"",
-		"開始行にカンマがない": "\"山田太郎\n佐藤花子,要精密検査",
+		"line without comma":           "山田太郎,\"要再検査\nカンマなし\n佐藤花子,要精密検査\"",
+		"empty line":                   "山田太郎,\"要再検査\n\n佐藤花子,要精密検査\"",
+		"no comma on the opening line": "\"山田太郎\n佐藤花子,要精密検査",
 	} {
 		t.Run(name, func(t *testing.T) {
-			mustFail(t, maskWith(t, header+rows, defaults()), "2行目")
+			mustFail(t, maskWith(t, header+rows, defaults()), "line 2")
 			m, err := masking.NewMasker([]byte(testKey))
 			if err != nil {
 				t.Fatal(err)
 			}
-			absent(t, "MaskText の結果", m.MaskText(header+rows), "山田太郎", "要再検査", "佐藤花子", "要精密検査")
+			absent(t, "MaskText result", m.MaskText(header+rows), "山田太郎", "要再検査", "佐藤花子", "要精密検査")
 		})
 	}
 }
@@ -1060,9 +1060,9 @@ func TestEDGE20LinesInsideUnclosedQuote(t *testing.T) {
 func TestEDGE21ExtraArguments(t *testing.T) {
 	base := []string{"-in", inFile, "-out", outFile, "-map", mapFile}
 	for name, extra := range map[string][]string{
-		"カンマの後の空白": {"-internal-domains", "corp.example.com,", "corp.example.org"},
-		"末尾の余分な引数": {"-internal-domains", domains, "extra"},
-		"途中の余分な引数": {"extra", "-internal-domains", domains},
+		"space after comma":        {"-internal-domains", "corp.example.com,", "corp.example.org"},
+		"extra argument at end":    {"-internal-domains", domains, "extra"},
+		"extra argument in middle": {"extra", "-internal-domains", domains},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := workDir(t)

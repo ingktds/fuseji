@@ -1,17 +1,17 @@
 package fuseji
 
-// 「項目名: 値」の値の範囲を調べる。
+// Finds the extent of the value in "key: value".
 
 import (
 	"regexp"
 	"strings"
 )
 
-// keySuffix は項目名の後ろの区切り。ログに埋め込まれたJSONの \"キー\": も扱う。
+// keySuffix matches the separator after a key. It also handles \"key\": from JSON embedded in logs.
 const keySuffix = `(?:\\*["'])?[ \t　]*[=:：][ \t　]*`
 
-// replaceValues は prefix に続く値を置き換える。
-// value は、項目名の位置と値の位置から、値の長さと置き換え後の文字列を返す。
+// replaceValues replaces the values that follow prefix.
+// Given the positions of the key and the value, value returns the value's length and its replacement.
 func replaceValues(line string, prefix *regexp.Regexp, value func(key, start int) (int, string)) string {
 	var builder strings.Builder
 	done := 0
@@ -34,12 +34,12 @@ func replaceValues(line string, prefix *regexp.Regexp, value func(key, start int
 
 var replacedValue = regexp.MustCompile(`^(?:\[REDACTED(?: CONFIDENTIAL)?\]|<(?:EMAIL|NAME|PHONE|ADDRESS|CARD_NUMBER|ACCOUNT_NUMBER|MYNUMBER|ID_NUMBER|SENSITIVE|BIRTHDATE)>)$`)
 
-// isReplaced は、value 全体が置き換え後の表記かを判定する。
+// isReplaced reports whether the whole of value is already a replacement.
 func isReplaced(value string) bool {
 	return replacedValue.MatchString(value)
 }
 
-// openingQuote は、rest の先頭の引用符（手前のバックスラッシュを含む）を返す。
+// openingQuote returns the quote at the start of rest, including any backslashes before it.
 func openingQuote(rest string) string {
 	i := 0
 	for i < len(rest) && rest[i] == '\\' {
@@ -51,7 +51,8 @@ func openingQuote(rest string) string {
 	return ""
 }
 
-// quotedValue は、開きと同じ深さでエスケープされた引用符までを値とする。閉じがなければ行末まで。
+// quotedValue takes the value up to a quote escaped to the same depth as the opening one, or to the
+// end of the line if it is not closed.
 func quotedValue(rest, quote, label string) (int, string) {
 	depth := len(quote) - 1
 	mark := quote[depth]
@@ -71,7 +72,8 @@ func quotedValue(rest, quote, label string) (int, string) {
 	return len(rest), quote + label
 }
 
-// bracketLength は、配列やオブジェクトの閉じ括弧までの長さを返す。閉じがなければ行末まで。
+// bracketLength returns the length up to the closing bracket of an array or object, or to the end of
+// the line if it is not closed.
 func bracketLength(rest string) int {
 	depth := 0
 	inString := false

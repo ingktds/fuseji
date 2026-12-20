@@ -9,16 +9,16 @@ const secretKeys = `(?:password|passwd|pwd|token|api[_-]?key|secret|account[_-]?
 
 var (
 	headerPattern = regexp.MustCompile(`(?i)((?:authorization|set-cookie|cookie)["']?\s*[:=]\s*)[^\r\n]+`)
-	// 接続文字列は区切り記号を含むので、引用符がなければ行末まで削除する。
+	// Connection strings contain delimiters, so delete to the end of the line if unquoted.
 	connectionPattern = regexp.MustCompile(`(?i)((?:connection[_-]?string|接続文字列)["']?\s*[=:：]\s*)("(?:\\.|[^"\\])*"[^\s,}\]]*|'[^']*'[^\s,}\]]*|[^\r\n]+)`)
 	secretPrefix      = regexp.MustCompile(`(?i)` + secretKeys + keySuffix)
-	// XMLの要素と、コマンドの --password 値 の形。
+	// XML elements, and the "--password value" form of commands.
 	secretElement = regexp.MustCompile(`(?i)(<[A-Za-z0-9_.:\-]*` + secretKeys + `[A-Za-z0-9_.\-]*(?:\s[^<>]*)?>)[^<]+`)
 	secretOption  = regexp.MustCompile(`(?i)((?:^|\s)--?[a-z0-9\-]*(?:password|passwd|pwd|token|secret|api-?key|access-?key|account-?key)(?:-key)?[ \t]+)("[^"]*"?[^\s]*|'[^']*'?[^\s]*|[^\s\-"'][^\s]*)`)
 	secretColumn  = regexp.MustCompile(`(?i)^[\p{Han}\p{Katakana}ーa-z0-9_.\- ]*(?:` + secretKeys + `|connection[_ \-]?string|接続文字列|cookie|authorization)[\p{Han}\p{Katakana}ーa-z0-9_.\- ]*$`)
-	// 引用符のない値は、次の「項目名=」の手前まで。
+	// An unquoted value ends before the next "key=".
 	followingField = regexp.MustCompile(`(?:[&;,][ \t]*|[ \t]+)(?:\\*")?[\p{L}_][\p{L}\p{N}_.\-]*(?:\\*")?(?:=|:[ \t"\\]|：)|[ \t]+--[A-Za-z]`)
-	// sig は SAS URL の署名。
+	// sig is the signature in a SAS URL.
 	signaturePattern = regexp.MustCompile(`(?i)([?&]sig=)[^\s&"']+`)
 	bearerPattern    = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]{8,}=*`)
 	urlUserinfo      = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.\-]*://)[^\s/"']+@`)
@@ -33,7 +33,7 @@ var (
 	pemEndPattern   = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
 )
 
-// removeSecrets は認証情報を削除する。行数は変えない。
+// removeSecrets deletes credentials. The number of lines does not change.
 func (m *Masker) removeSecrets(lines []string, columns [][]cell, irregular []bool) {
 	insideKeyBlock := false
 	for i, line := range lines {
@@ -80,7 +80,7 @@ func removeRowSecrets(line string, columns []cell) string {
 	return strings.Join(fields, ",")
 }
 
-// removeCellSecrets は、削除によって列の区切りが変わらないように、セルの引用符を保つ。
+// removeCellSecrets keeps the quotes of the cell so that deletion does not change the column boundaries.
 func removeCellSecrets(field string) string {
 	value := strings.TrimSpace(field)
 	if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
@@ -115,9 +115,9 @@ func removeLineSecrets(line string) string {
 	return line
 }
 
-// secretValues は、line の中の認証情報の範囲を調べる関数を返す。
+// secretValues returns a function that finds the extent of credentials in line.
 func secretValues(line string) func(key, start int) (int, string) {
-	// 値より前の引用符の数。長い行で何度も数え直さないように、続きから数える。
+	// Number of quotes before the value. Counting resumes where it left off, to avoid recounting long lines.
 	counted, doubles, singles := 0, 0, 0
 	return func(key, start int) (int, string) {
 		for ; counted < start; counted++ {
@@ -128,34 +128,34 @@ func secretValues(line string) func(key, start int) (int, string) {
 				singles++
 			}
 		}
-		// URLのクエリの値は空白を含まない。
+		// Values in a URL query contain no spaces.
 		i := strings.LastIndexAny(line[:key], "?& \t")
 		value := secretContext{query: i >= 0 && (line[i] == '?' || line[i] == '&'), inDouble: doubles%2 == 1, inSingle: singles%2 == 1}
 		return value.measure(line[start:])
 	}
 }
 
-// isApostrophe は、引用符が単語の中のアポストロフィかを判定する。
+// isApostrophe reports whether the quote is an apostrophe inside a word.
 func isApostrophe(line string, i int) bool {
 	return i > 0 && i+1 < len(line) && isAlphanumeric(line[i-1]) && isAlphanumeric(line[i+1])
 }
 
-// secretContext は、認証情報の値の終わり方を決める周りの状況。
+// secretContext is the surrounding context that determines where a credential value ends.
 type secretContext struct {
 	query              bool
-	inDouble, inSingle bool // 値全体が引用符の中にある。
+	inDouble, inSingle bool // The whole value is inside quotes.
 }
 
-// measure は rest の先頭にある認証情報の長さと、置き換え後の文字列を返す。
+// measure returns the length of the credential at the start of rest, and its replacement.
 func (c secretContext) measure(rest string) (int, string) {
 	quote := openingQuote(rest)
 	switch {
-	// 値を囲む引用符がここで閉じるなら、値はない。
+	// If the enclosing quote closes here, there is no value.
 	case quote != "" && c.closes(rest, len(quote)-1):
 		return 0, ""
 	case quote != "":
 		end, replacement := quotedValue(rest, quote, redacted)
-		// 閉じ引用符の直後に文字が続けば、そこも値の一部。
+		// Characters right after the closing quote are also part of the value.
 		if end < len(rest) && !strings.ContainsRune(" \t,;&}])<\\", rune(rest[end])) {
 			return end + c.unquoted(rest[end:]), redacted
 		}
@@ -170,7 +170,7 @@ func (c secretContext) measure(rest string) (int, string) {
 	return c.unquoted(rest), redacted
 }
 
-// closes は、rest[i] の引用符が、値を囲む引用符を閉じているかを判定する。
+// closes reports whether the quote at rest[i] closes the quotes enclosing the value.
 func (c secretContext) closes(rest string, i int) bool {
 	enclosing := rest[i] == '"' && c.inDouble || rest[i] == '\'' && c.inSingle
 	return enclosing && (i+1 == len(rest) || strings.IndexByte(" \t,}]&", rest[i+1]) >= 0)
@@ -193,7 +193,7 @@ func (c secretContext) unquoted(rest string) int {
 	return len(strings.TrimRight(rest[:end], " \t"))
 }
 
-// quoted は、value が引用符で囲まれていれば replacement も同じ引用符で囲む。
+// quoted wraps replacement in the same quotes as value, if value is quoted.
 func quoted(value, replacement string) string {
 	if value != "" && (value[0] == '"' || value[0] == '\'') {
 		return value[:1] + replacement + value[:1]

@@ -23,15 +23,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: false # 外部依存がなく go.sum がない
+          cache: false # no external dependencies, so there is no go.sum
       - name: gofmt
         run: |
           files=$(gofmt -l .)
           if [ -n "$files" ]; then
-            echo "gofmt で整形されていないファイルがあります: $files"
+            echo "Files not formatted with gofmt: $files"
             exit 1
           fi
-      # go vet の検査（govet）も含まれる
+      # Includes the go vet checks (govet)
       - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.2.1
