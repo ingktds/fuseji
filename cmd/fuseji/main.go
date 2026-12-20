@@ -15,8 +15,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -155,7 +157,7 @@ func parseOptions(args []string, root string) (options, error) {
 		if opts.mapping, err = resolveUnder(root, outputDirectory, mapping, "-map"); err != nil {
 			return options{}, err
 		}
-		if opts.mapping == opts.output {
+		if sameLocation(opts.mapping, opts.output) {
 			return options{}, fmt.Errorf("-out and -map must be different files")
 		}
 	}
@@ -178,17 +180,146 @@ func parseDomains(list string) []string {
 	return domains
 }
 
-// resolveUnder makes path absolute and checks that it is under root/directory.
+// maxLinks limits how many symbolic links one path may pass through, so that loops end.
+const maxLinks = 255
+
+// resolveUnder returns the actual location of path, with every symbolic link followed, and checks
+// that it is under root/directory. Callers must use the returned location, not path, so that the
+// file they open is the one that was checked.
 func resolveUnder(root, directory, path, option string) (string, error) {
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
+	// Links above the directory do not matter, so both sides are compared with links followed.
+	root, err := followLinks(root)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot resolve the current directory: %w", option, err)
 	}
-	path = filepath.Clean(path)
-	allowed := filepath.Join(root, directory) + string(filepath.Separator)
-	if !strings.HasPrefix(path, allowed) {
-		return "", fmt.Errorf("%s: %s is outside %s/; to prevent leaks of confidential data, specify a path under %s/", option, path, directory, directory)
+	base := filepath.Join(root, directory)
+	info, err := os.Lstat(base)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%s: cannot check %s/: %w", option, directory, err)
 	}
-	return path, nil
+	if err == nil {
+		_, isLink, err := readLink(base, info)
+		if err != nil {
+			return "", fmt.Errorf("%s: cannot check %s/: %w", option, directory, err)
+		}
+		if isLink {
+			return "", fmt.Errorf("%s: %s/ is a symbolic link or junction; to prevent leaks of confidential data, make it a real directory", option, directory)
+		}
+	}
+
+	full := path
+	if !filepath.IsAbs(full) {
+		// filepath.Join would remove ".." before the links in front of it are followed.
+		full = root + string(filepath.Separator) + full
+	}
+	actual, err := followLinks(full)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot resolve %s: %w", option, path, err)
+	}
+	if !isUnder(actual, base) {
+		return "", fmt.Errorf("%s: %s is outside %s/ (after following any symbolic links); to prevent leaks of confidential data, specify a path under %s/", option, path, directory, directory)
+	}
+	return actual, nil
+}
+
+// isUnder reports whether path is below directory. Both must have their links followed already.
+// Directories are compared by identity as well as by name, because one directory can be spelled in
+// several ways (letter case on macOS and Windows, short names on Windows).
+func isUnder(path, directory string) bool {
+	if strings.HasPrefix(path, directory+string(filepath.Separator)) {
+		return true
+	}
+	for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
+		if sameDirectory(parent, directory) {
+			return true
+		}
+		if parent == filepath.Dir(parent) {
+			return false
+		}
+	}
+}
+
+// sameLocation reports whether two paths, which may not exist yet, name the same file.
+func sameLocation(a, b string) bool {
+	return a == b || filepath.Base(a) == filepath.Base(b) && sameDirectory(filepath.Dir(a), filepath.Dir(b))
+}
+
+func sameDirectory(a, b string) bool {
+	infoA, errA := os.Lstat(a)
+	infoB, errB := os.Lstat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
+// readLink returns the target of path if it is a symbolic link or a Windows directory junction.
+func readLink(path string, info fs.FileInfo) (target string, isLink bool, err error) {
+	if info.Mode()&fs.ModeSymlink != 0 {
+		target, err = os.Readlink(path)
+		return target, err == nil, err
+	}
+	// Go reports junctions as irregular files, along with entries that lead nowhere else, such as
+	// cloud storage placeholders. Readlink says that the latter do not exist.
+	if runtime.GOOS == "windows" && info.Mode()&fs.ModeIrregular != 0 {
+		target, err = os.Readlink(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false, nil
+		}
+		return target, err == nil, err
+	}
+	return "", false, nil
+}
+
+// followLinks returns the location an absolute path leads to. Unlike filepath.EvalSymlinks, it
+// accepts components that do not exist yet, including the target of a dangling link.
+func followLinks(path string) (string, error) {
+	volume := filepath.VolumeName(path)
+	current := volume + string(filepath.Separator)
+	rest := strings.Split(filepath.ToSlash(path[len(volume):]), "/")
+	links := 0
+	for len(rest) > 0 {
+		name := rest[0]
+		rest = rest[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			current = filepath.Dir(current)
+			continue
+		}
+		next := filepath.Join(current, name)
+		info, err := os.Lstat(next)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if err != nil {
+			current = next
+			continue
+		}
+		target, isLink, err := readLink(next, info)
+		if err != nil {
+			return "", err
+		}
+		if !isLink {
+			current = next
+			continue
+		}
+		if links++; links > maxLinks {
+			return "", errors.New("too many symbolic links")
+		}
+		volume := filepath.VolumeName(target)
+		switch {
+		case filepath.IsAbs(target):
+			current = volume + string(filepath.Separator)
+		case volume != "":
+			// "C:name" depends on the current directory of that drive.
+			return "", errors.New("a symbolic link has a target relative to a drive")
+		case target != "" && os.IsPathSeparator(target[0]):
+			// On Windows, a target without a drive starts from the root of the link's drive.
+			current = filepath.VolumeName(current) + string(filepath.Separator)
+		}
+		// Any other target starts from the directory that holds the link.
+		rest = append(strings.Split(filepath.ToSlash(target[len(volume):]), "/"), rest...)
+	}
+	return current, nil
 }
 
 func formatMapping(entries []masking.MappingEntry) string {
