@@ -163,6 +163,7 @@ If you cannot write an expected value, do not force it; write "undecided" and ad
 | EDGE-20 | A CSV table has a row whose column count differs from the header (too many, too few, or an unclosed quote) | Fail as a whole, as in EDGE-05, because it is impossible to tell which column a value belongs to. `MaskText` redacts the whole row. A table ends at an empty line or a line without a comma, so a line without a comma does not count as "too few columns" (a row with an unclosed quote, and the lines until that quote closes, are treated as inside the table) | Decision of the spec author |
 | EDGE-21 | There are extra arguments that are not parsed as options (such as a space after the comma, as in `-internal-domains a.example, b.example`) | Exit with an error showing the cause | Decision of the spec author |
 | EDGE-22 | Two or more internal domain names on one line are joined by `_` or `..` (`web01.corp.example.com_db01.corp.example.com`, `web01.corp.example.com..db01.corp.example.com`) | Succeeds. Each name becomes its own pseudonym, and the `_` or `..` between them stays (`host_A_host_B`, `host_A..host_B`). If the same name appears more than once, it gets the same pseudonym each time | INV-07, 09, 15, section 3 (`_` counts as a boundary); decision of the spec author |
+| EDGE-23 | A path given to `-in`, `-known-values`, `-out`, or `-map` passes through a symbolic link at or below `credential-input/` or `credential-output/` (the directory itself, a directory inside it, or the file) | Judged by the actual location after following every link, even if the file there does not exist yet.<br>(a) If the actual location is outside the directory required for that option in EDGE-16, exit with an error showing the option and the cause. The file there is neither created nor changed<br>(b) If `credential-input/` or `credential-output/` itself is a symbolic link, exit with an error in the same way, wherever it points<br>(c) If the actual location is inside the required directory, succeeds as without the link<br>Links above these directories (such as a working directory reached through a link) do not matter | EDGE-16; Guide "Ground rules"; decision of the spec author |
 
 ## 6. Acceptance criteria
 
@@ -205,6 +206,7 @@ If you cannot write an expected value, do not force it; write "undecided" and ad
 | Q-25 | Epoch milliseconds (INV-02, 14) → do not take 13 digits starting with `1` to be a card number without a clue | ingktds | Decided (2026-12-19) |
 | Q-26 | System failures (INV-04) → do not cover 「障害」 preceded by 「システム」, 「本番」, 「通信」, 「ネットワーク」, or 「サービス」 | ingktds | Decided (2026-12-19) |
 | Q-29 | Internal domain names joined by `_` or `..` (EDGE-22) → make each name its own pseudonym | ingktds | Decided (2026-12-20) |
+| Q-30 | Symbolic links in the paths given to the CLI (EDGE-23) → judge by the actual location after following the links. Do not allow `credential-input/` or `credential-output/` itself to be a link | ingktds | Decided (2026-12-20) |
 
 ## 8. Constraints on the test author
 
