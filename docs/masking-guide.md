@@ -1,107 +1,107 @@
-# データマスキング
+# Data masking
 
-インシデント分析の資料から、顧客情報・機密情報を取り除く手順。
-このツールで機密データを扱うときの手順。
+How to remove customer and confidential information from incident-analysis material.
+Follow this procedure when handling confidential data with this tool.
 
-## 大原則
+## Ground rules
 
-- 元データは `credential-input/`、マスク対象の中間物と対応表は `credential-output/` に置く。
-- **マスク済みと検証できるまで、結果は `credential-output/` 扱い**にする。`output/` に出してよいのは検証済みのものだけ。
-- 対応表（元値↔トークン）と仮名化の秘密鍵は機密。追跡ファイルに書かない。
-- 判断に迷う値は、マスクする側に倒す。
+- Keep original data in `credential-input/`, and intermediate files to be masked and the mapping in `credential-output/`.
+- **Until a result has been verified as masked, treat it as `credential-output/` material.** Only verified results may go to `output/`.
+- The mapping (original value ↔ token) and the pseudonymization key are confidential. Do not write them in tracked files.
+- When in doubt about a value, mask it.
 
-## 0. 用語の定義
+## 0. Definitions
 
-「機密情報」は法律上の用語ではない。次の定義に当てはめて判断する。
+"Confidential information" is not a legal term. Decide by applying the definitions below, which are based on Japanese law.
 
-**個人情報**（個人情報保護法 第2条第1項）: 生存する個人に関する情報で、氏名、生年月日などにより特定の個人を識別できるもの。他の情報と容易に照合でき、それにより識別できるものも含む。
+**Personal information** (Act on the Protection of Personal Information (APPI), Article 2(1)): information about a living individual that can identify a specific individual by name, date of birth, etc. It includes information that can easily be collated with other information to identify an individual.
 
-**個人識別符号**（同 第2条第2項、施行令 第1条）: それだけで個人情報になる符号。
-- 身体の特徴を変換した符号（DNA、顔、虹彩、声紋、歩行、静脈、指紋・掌紋）
-- 個人番号（マイナンバー）、旅券番号、基礎年金番号、運転免許証番号、住民票コード、各種保険者番号・被保険者番号など
+**Individual identification codes** (APPI Article 2(2); Cabinet Order Article 1): codes that are personal information on their own.
+- Codes converted from physical features (DNA, face, iris, voiceprint, gait, veins, fingerprints and palm prints)
+- Individual Numbers (My Number), passport numbers, basic pension numbers, driver's license numbers, resident record codes, the various insurer and insured-person numbers, etc.
 
-**要配慮個人情報**（同 第2条第3項、施行令 第2条）: 不当な差別や偏見を生むおそれがあるため、特に配慮が必要な情報。
-- 人種、信条、社会的身分、病歴、犯罪の経歴、犯罪により害を被った事実
-- 政令で定めるもの: 身体・知的・精神障害、健康診断等の結果、それに基づく指導・診療・調剤、刑事事件・少年保護事件の手続
+**Special care-required personal information** (APPI Article 2(3); Cabinet Order Article 2): information that needs special care because it could lead to unfair discrimination or prejudice.
+- Race, creed, social status, medical history, criminal record, the fact of having suffered damage from a crime
+- Items set by Cabinet Order: physical, intellectual, and mental disabilities; results of health checkups etc.; guidance, medical treatment, and dispensing based on them; procedures in criminal cases and juvenile protection cases
 
-**機密情報（営業秘密）**（不正競争防止法 第2条第6項）: 次の3要件をすべて満たす情報。
-- 秘密管理性: 秘密として管理されている（「社外秘」などの表示、アクセス制限）
-- 有用性: 事業活動に有用な技術上・営業上の情報
-- 非公知性: 公然と知られていない
+**Confidential information (trade secrets)** (Unfair Competition Prevention Act, Article 2(6)): information that meets all three of these requirements.
+- Managed as secret: it is managed as a secret (markings such as 「社外秘」, access restrictions)
+- Useful: technical or business information useful for business activities
+- Not publicly known
 
-営業秘密は内容から機械的に判定できない。本ツールは秘密管理性の表示（社外秘、極秘、CONFIDENTIAL など）がある行を伏せ、
-認証・秘密情報（鍵、トークン、接続文字列）は値を削除する。それ以外の有用性・非公知性の判断は人が行う。
+Trade secrets cannot be recognized mechanically from their content. This tool redacts lines with a marking that shows secret management (社外秘, 極秘, CONFIDENTIAL, etc.),
+and deletes the values of authentication and secret information (keys, tokens, connection strings). A person must judge usefulness and whether the information is publicly known.
 
-出典:
-- 個人情報保護委員会「個人情報の保護に関する法律についてのガイドライン（通則編）」 https://www.ppc.go.jp/personalinfo/legal/guidelines_tsusoku/
-- 個人情報の保護に関する法律施行令（日本法令外国語訳データベースシステム） https://www.japaneselawtranslation.go.jp/ja/laws/view/2885/ja
-- 経済産業省「営業秘密管理指針」 https://www.meti.go.jp/policy/economy/chizai/chiteki/guideline/h31ts.pdf
+Sources (in Japanese):
+- Personal Information Protection Commission, "Guidelines on the Act on the Protection of Personal Information (General Rules)" https://www.ppc.go.jp/personalinfo/legal/guidelines_tsusoku/
+- Cabinet Order to Enforce the Act on the Protection of Personal Information (Japanese Law Translation Database System) https://www.japaneselawtranslation.go.jp/ja/laws/view/2885/ja
+- Ministry of Economy, Trade and Industry, "Management Guidelines for Trade Secrets" https://www.meti.go.jp/policy/economy/chizai/chiteki/guideline/h31ts.pdf
 
-法令・指針は改正される。条番号ではなく項目名で参照し、実務では最新の原文を確認する。
-要配慮個人情報の項目は、2026-12-19 に e-Gov の条文（法 第2条第3項、施行令 第2条）で確認した。推知させるだけの情報（宗教に関する本の購入など）は含まない。
+Laws and guidelines get amended. Refer to items by name rather than by article number, and check the latest original text in practice.
+The items of special care-required personal information were checked against the text on e-Gov (APPI Article 2(3), Cabinet Order Article 2) on 2026-12-19. Information that merely allows an inference (such as buying a book about religion) is not included.
 
-## 1. 分類
+## 1. Classification
 
-| 種別 | 例 | 手法 |
+| Type | Examples | Method |
 |---|---|---|
-| 認証情報 | パスワード、APIキー、トークン、秘密鍵、DB接続文字列、Cookie、`Authorization` ヘッダ | **完全削除**（部分表示もしない） |
-| 直接識別子 | 氏名、メール、電話、住所、カード番号、口座番号 | 固定ラベルに置換（`<EMAIL>`） |
-| 準識別子 | IP、ユーザーID、セッションID、UA、注文番号 | **仮名化**（同じ値は同じトークン） |
-| 社内の名前とID | 社内のホスト名・ドメイン名、Azureのリソース名、サブスクリプションID、テナントID、リソースグループID、リソースID、クライアントID、オブジェクトID | **仮名化**（公開サービスと攻撃元のドメイン名は残す） |
-| その他の内部情報 | ファイルパスなど | 仮名化または汎化 |
-| 個人識別符号 | マイナンバー、旅券番号、免許証番号、基礎年金番号、保険者番号 | ラベルに置換（`<MYNUMBER>`、`<ID_NUMBER>` など） |
-| 要配慮個人情報 | 病歴、診断、障害、健康診断結果、信条・宗教、犯罪歴 | ラベルに置換（`<SENSITIVE>`）。自動検出は項目名と値の組だけで、自由な文章は人が確認する |
-| 機密表示のある情報 | 社外秘、極秘、CONFIDENTIAL の表示がある行 | 行ごと削除（`[REDACTED CONFIDENTIAL]`） |
-| 時刻 | タイムスタンプ | 原則そのまま。相関に不要なら丸める |
+| Credentials | Passwords, API keys, tokens, private keys, DB connection strings, cookies, `Authorization` headers | **Complete deletion** (no partial display either) |
+| Direct identifiers | Personal names, email addresses, phone numbers, addresses, card numbers, account numbers | Replace with a fixed label (`<EMAIL>`) |
+| Quasi-identifiers | IPs, user IDs, session IDs, UAs, order numbers | **Pseudonymize** (same value, same token) |
+| Internal names and IDs | Internal host and domain names, Azure resource names, subscription IDs, tenant IDs, resource group IDs, resource IDs, client IDs, object IDs | **Pseudonymize** (keep the domain names of public services and attackers) |
+| Other internal information | File paths, etc. | Pseudonymize or generalize |
+| Individual identification codes | My Number, passport numbers, driver's license numbers, basic pension numbers, insurer numbers | Replace with a label (`<MYNUMBER>`, `<ID_NUMBER>`, etc.) |
+| Special care-required personal information | Medical history, diagnoses, disabilities, health checkup results, creed and religion, criminal record | Replace with a label (`<SENSITIVE>`). Only key-value pairs are detected automatically; a person checks free text |
+| Information marked confidential | Lines marked 社外秘, 極秘, or CONFIDENTIAL | Delete the whole line (`[REDACTED CONFIDENTIAL]`) |
+| Times | Timestamps | Keep as is, in principle. Round them if not needed for correlation |
 
-## 2. 手法
+## 2. Methods
 
-- **完全マスク**: `[REDACTED]` や `<TYPE>` に置換。再識別が不要なとき。
-- **仮名化**: 秘密鍵付きHMACから `種類_英数字8文字`（例: `ip_3fa9c21b`）のトークンにする。異なる値に同じトークンがつくことは許さない。攻撃者や被害ユーザーの行動を追うため、**一貫性を保つ**。鍵なしのハッシュは辞書攻撃で戻せるので使わない。
-- **部分マスク**: 分析に必要な部分だけ残す（例: IPを /24 に、メールをドメインのみに）。
-- **汎化**: 日時を日単位に、金額をレンジにするなど。
+- **Full masking**: replace with `[REDACTED]` or `<TYPE>`. For when re-identification is not needed.
+- **Pseudonymization**: make a token of the form `kind_8 alphanumeric characters` (example: `ip_3fa9c21b`) from an HMAC with a secret key. Different values must never get the same token. **Keep it consistent**, so that the actions of attackers and affected users can be traced. Do not use unkeyed hashes; a dictionary attack can reverse them.
+- **Partial masking**: keep only the part needed for analysis (example: IPs to /24, email addresses to the domain only).
+- **Generalization**: reduce dates and times to days, amounts to ranges, and so on.
 
-置き換え後の表記:
+Notation after replacement:
 
-| 対象 | 表記 |
+| Target | Notation |
 |---|---|
-| 認証情報 | `[REDACTED]` |
-| 機密表示のある行 | `[REDACTED CONFIDENTIAL]` |
-| メールアドレス、氏名、電話番号、住所 | `<EMAIL>`、`<NAME>`、`<PHONE>`、`<ADDRESS>` |
-| カード番号、口座番号 | `<CARD_NUMBER>`、`<ACCOUNT_NUMBER>` |
-| マイナンバー、その他の個人識別符号 | `<MYNUMBER>`、`<ID_NUMBER>` |
-| 要配慮個人情報 | `<SENSITIVE>` |
-| 仮名 | `ip_`、`host_`（社内のホスト名・ドメイン名）、`azres_`（Azureのリソース名）、`azid_`（AzureのID）+ 英数字8文字 |
+| Credentials | `[REDACTED]` |
+| Lines marked confidential | `[REDACTED CONFIDENTIAL]` |
+| Email addresses, personal names, phone numbers, addresses | `<EMAIL>`, `<NAME>`, `<PHONE>`, `<ADDRESS>` |
+| Card numbers, account numbers | `<CARD_NUMBER>`, `<ACCOUNT_NUMBER>` |
+| My Number, other individual identification codes | `<MYNUMBER>`, `<ID_NUMBER>` |
+| Special care-required personal information | `<SENSITIVE>` |
+| Pseudonyms | `ip_`, `host_` (internal host and domain names), `azres_` (Azure resource names), `azid_` (Azure IDs) + 8 alphanumeric characters |
 
-## 3. 手順
+## 3. Procedure
 
-1. 対象ファイルを列挙し、種別（ログ、CSV、画像、PDF、文書）を確認する。
-2. 上の分類表で、含まれる項目を洗い出す。
-3. 置換ルールを決める（正規表現＋既知の値リスト）。正規表現だけに頼らない。
-   - 社内ドメインを指定する（`-internal-domains`、カンマ区切り）。指定がなければエラーにする。
-   - 手がかりのない氏名・ホスト名・Azureのリソース名は、既知の値の一覧で指定する（`-known-values`。1行に `種類,値`、種類は `name`・`host`・`azres`）。一覧は機密なので `credential-input/` に置く。
-   - 手がかりで見つけたホスト名とリソース名は、同じ入力内の手がかりのない箇所にも適用する。
-   - UTF-8 でない入力や、一部の行の処理失敗（CSV の列数が見出しと違う行を含む）があれば、全体をエラーにして出力を作らない。CSV の表の後に別の内容を続けるときは、空行で区切る。
-4. `credential-output/` にマスク結果を出力する。
-5. **残留チェック**（下記）を通す。
-6. 通ったものだけ `output/` に移す。
+1. List the target files and check their types (logs, CSV, images, PDF, documents).
+2. Identify the items they contain, using the classification table above.
+3. Decide the replacement rules (regular expressions + a list of known values). Do not rely on regular expressions alone.
+   - Specify the internal domains (`-internal-domains`, comma-separated). It is an error to leave them out.
+   - Specify personal names, host names, and Azure resource names that have no clue in the known-values list (`-known-values`; one `kind,value` per line, where the kind is `name`, `host`, or `azres`). The list is confidential, so keep it in `credential-input/`.
+   - Host and resource names found through a clue are also replaced where there is no clue in the same input.
+   - If the input is not UTF-8, or some line cannot be processed (including CSV rows whose column count differs from the header), the whole run fails and no output is written. If other content follows a CSV table, separate it with an empty line.
+4. Write the masked result to `credential-output/`.
+5. Run the **residual check** (below).
+6. Move only what passes to `output/`.
 
-## 4. SQLi 関連ログの注意点
+## 4. Notes on SQLi-related logs
 
-- 攻撃ペイロードの結果、URLパラメータ、POSTボディ、Cookie、`Referer`、エラーメッセージに顧客情報が混入しやすい。
-- 抽出された顧客データが応答に含まれていないか、レスポンスボディも確認する。
-- 攻撃元IPは、公開してよいか判断してからマスクする（既定はマスク）。
+- As a result of attack payloads, customer information easily gets into URL parameters, POST bodies, cookies, `Referer`, and error messages.
+- Check response bodies too, in case responses contain extracted customer data.
+- Decide whether attacker IPs may be published before masking them (masked by default).
 
-## 5. 残留チェック
+## 5. Residual check
 
-- 元データの代表値（氏名、メール、IP、ID、社内のホスト名・ドメイン名、Azureのリソース名とID）を、マスク後ファイル全体に対し `grep -rF` で検索し、ヒット0を確認する。
-- 汎用パターンでも検索する: メール、電話、カード番号（Luhn）、`password=`、`token=`、`Bearer `、秘密鍵ヘッダ。
-- 画像・PDFは、テキスト層、メタデータ（作成者、パス、端末名）、非表示レイヤーも確認する。マスクは塗りつぶしで焼き込み、ぼかしは使わない。
-- Gitに入れる前に `git diff --cached` で全文を確認する。
+- Search the entire masked file with `grep -rF` for representative values from the original data (personal names, email addresses, IPs, IDs, internal host and domain names, Azure resource names and IDs), and confirm there are 0 hits.
+- Search with generic patterns too: email addresses, phone numbers, card numbers (Luhn), `password=`, `token=`, `Bearer `, private key headers.
+- For images and PDFs, also check the text layer, metadata (author, paths, device names), and hidden layers. Burn in masks as solid fills; do not use blur.
+- Before adding to Git, review the full text with `git diff --cached`.
 
-## 6. やってはいけないこと
+## 6. Do not
 
-- `credential-*` の値・抜粋・要約を、追跡ファイル、コミットメッセージ、Slack、Notion、Artifact などの外部サービスに書き写す。
-- テストのフィクスチャに実データを使う（架空データを使う）。
-- 「一部だけ見せる」目的で、認証情報を末尾数文字だけ残す。
-- 対応表を `credential-output/` の外に置く（`credential-output/` 内なら、マスク結果と同じディレクトリでよい）。`output/` へ移すのはマスク結果だけ。
+- Copy values, excerpts, or summaries from `credential-*` into tracked files, commit messages, or external services such as Slack, Notion, or Artifacts.
+- Use real data in test fixtures (use fictional data).
+- Keep the last few characters of a credential in order to "show just a part".
+- Put the mapping outside `credential-output/` (inside `credential-output/`, it may be in the same directory as the masked result). Only the masked result moves to `output/`.

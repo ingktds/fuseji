@@ -1,111 +1,111 @@
-# テスト仕様書: <対象名>
+# Test specification: <target name>
 
-実装を見ずに書く。期待値の根拠は、要件・法令・ルール文書に置く。
-実装の出力を見て期待値を決めない。
+Write this without looking at the implementation. Base expected values on requirements, laws, and rule documents.
+Do not decide expected values by looking at the implementation's output.
 
-## 0. メタ情報
+## 0. Metadata
 
-| 項目 | 内容 |
+| Item | Content |
 |---|---|
-| 対象 | `internal/<package>/`（例: `internal/masking/`） |
-| 仕様の作成者 | |
-| 作成日 | |
-| 根拠となる文書 | （例: データマスキングの手順書、個人情報保護法ガイドライン） |
-| 対象の公開インターフェース | （関数名・CLI のフラグなど。内部実装の名前は書かない） |
+| Target | `internal/<package>/` (example: `internal/masking/`) |
+| Spec author | |
+| Created | |
+| Source documents | (example: the data masking guide, the guidelines on the Act on the Protection of Personal Information) |
+| Public interface covered | (function names, CLI flags, etc. Do not write names internal to the implementation) |
 
-## 1. 目的とスコープ
+## 1. Purpose and scope
 
-- 目的: （この機能が何を保証するか。1〜2文）
-- 対象: （仕様が扱う入力・動作）
-- 対象外: （この仕様では確認しないこと。理由も書く）
+- Purpose: (what this feature guarantees, in 1 or 2 sentences)
+- In scope: (inputs and behavior the spec covers)
+- Out of scope: (what this spec does not check, and why)
 
-## 2. 用語
+## 2. Terms
 
-ドメインの言葉で書く。技術的な言い換えをしない。
+Use the language of the domain. Do not rephrase in technical terms.
 
-| 用語 | 定義 |
+| Term | Definition |
 |---|---|
 | | |
 
-## 3. 不変条件（どんな入力でも成り立つこと）
+## 3. Invariants (what holds for any input)
 
-実装に関係なく成り立つ性質。値ではなく性質で書く。
+Properties that hold regardless of the implementation. Write properties, not values.
 
-| ID | 不変条件 | 根拠 | 重要度 |
+| ID | Invariant | Basis | Importance |
 |---|---|---|---|
-| INV-01 | （例: 認証情報は出力に1文字も残らない） | | 必須 |
-| INV-02 | （例: 同じ入力と同じ鍵なら、結果は常に同じ） | | 必須 |
-| INV-03 | （例: 鍵が異なれば、仮名化の結果は異なる） | | 必須 |
+| INV-01 | (example: not a single character of a credential remains in the output) | | Required |
+| INV-02 | (example: the same input and the same key always give the same result) | | Required |
+| INV-03 | (example: different keys give different pseudonymization results) | | Required |
 
-## 4. 入出力の例
+## 4. Input and output examples
 
-正常系の代表例。入力と期待される出力を、人間が根拠を説明できる値で書く。
-データはすべて架空のものにする。実データやその一部は使わない。
+Representative normal cases. Write inputs and expected outputs as values whose basis a person can explain.
+All data must be fictional. Do not use real data or parts of it.
 
-| ID | 目的 | 入力 | 期待される出力 | 根拠 |
+| ID | Purpose | Input | Expected output | Basis |
 |---|---|---|---|---|
 | EX-01 | | | | |
 
-期待値を書けない場合は、無理に埋めず「未定」とし、第7節に書く。
+If you cannot write an expected value, do not force it; write "undecided" and add it to section 7.
 
-## 5. 境界値・異常系
+## 5. Boundary and error cases
 
-| ID | 状況 | 期待される振る舞い | 根拠 |
+| ID | Situation | Expected behavior | Basis |
 |---|---|---|---|
-| EDGE-01 | 空の入力 | | |
-| EDGE-02 | 1行が極端に長い | | |
-| EDGE-03 | 文字コードが想定外 | | |
-| EDGE-04 | 必須の設定（鍵など）が未指定 | （エラーで終了し、原因と次の手順を示す） | |
-| EDGE-05 | 一部の行だけ処理に失敗した | | |
+| EDGE-01 | Empty input | | |
+| EDGE-02 | A single extremely long line | | |
+| EDGE-03 | Unexpected character encoding | | |
+| EDGE-04 | A required setting (such as the key) is not set | (exit with an error, showing the cause and what to do next) | |
+| EDGE-05 | Processing failed for only some lines | | |
 
-## 6. 受け入れ基準
+## 6. Acceptance criteria
 
-- [ ] 「必須」の不変条件がすべてテストされ、通っている
-- [ ] 第4節・第5節のすべての ID に対応するテストがある
-- [ ] カバレッジが 90% 以上（目安であり、受け入れの根拠にはしない）
-- [ ] ミューテーションテストで、生き残った変異体の理由を説明できる
-- [ ] 仕様に書いていない振る舞いを、テストが固定していない
+- [ ] All "required" invariants are tested and pass
+- [ ] Every ID in sections 4 and 5 has a corresponding test
+- [ ] Coverage is 90% or higher (a guide, not grounds for acceptance)
+- [ ] The reason for each surviving mutant in mutation testing can be explained
+- [ ] Tests do not pin down behavior that is not in the spec
 
-## 7. 未決事項
+## 7. Open questions
 
-| ID | 内容 | 決める人 | 期限 |
+| ID | Content | Decided by | Due |
 |---|---|---|---|
 | Q-01 | | | |
 
-## 8. テスト担当への制約
+## 8. Constraints on the test author
 
-- 読んでよいもの: この仕様書、公開インターフェースの宣言（シグネチャ・CLI のフラグ）、根拠となる文書。
-- 読まないもの: 実装の本体（`*.go` の関数本体）、実装時の会話や作業メモ。
-- テストは、この仕様書の ID に対応づける。どの ID にも対応しない期待値が必要になったら、先に仕様書に項目を足す。
-- テストが落ちたときは、実装やテストの期待値を変えず、失敗内容を報告する。
-  - 報告に含める項目: 該当する ID、入力、期待値、実際の出力。
-- 期待値を変えたい場合は、仕様の作成者に確認する。仕様書を直してから、テストを直す。
-- テストのフィクスチャに、`credential-input/` と `credential-output/` の値や抜粋を使わない。
+- May read: this spec, declarations of the public interface (signatures, CLI flags), and the source documents.
+- Must not read: implementation bodies (function bodies in `*.go`), or conversations and working notes from the implementation.
+- Tie tests to the IDs in this spec. If you need an expected value that matches no ID, add an item to the spec first.
+- If a test fails, report the failure without changing the implementation or the expected value.
+  - Include in the report: the ID, input, expected value, and actual output.
+- If you want to change an expected value, check with the spec author. Fix the spec first, then the test.
+- Do not use values or excerpts from `credential-input/` or `credential-output/` in test fixtures.
 
-## 9. 実装担当への制約
+## 9. Constraints on the implementer
 
-- 根拠にするもの: この仕様書と、第0節に挙げた根拠となる文書・公開インターフェースの宣言。テストコードや既存の実装の挙動は、正しさの根拠にしない。
-- 読まないもの: テストコード（`*_test.go`）。
-- テストは実行してよい。結果は、第8節の報告項目（ID、入力、期待値、実際の出力）だけを扱う。
-- テストに合わせて実装しない。テストを通すためだけの特別扱いを入れない。仕様に根拠がない期待値には合わせない。
-- テストのコードと期待値は変更しない。
-- 仕様にない振る舞いを新しく決める必要があるときや、仕様が矛盾している・根拠となる文書と食い違うときは、解釈して進めず、仕様の作成者に確認する。仕様書を直してから実装する。
-- 外から見えない作り方（正規表現、コードの構成など）は、実装担当が決めてよい。
+- Base the work on: this spec, and the source documents and public interface declarations listed in section 0. Test code and the behavior of the existing implementation are not evidence of correctness.
+- Must not read: test code (`*_test.go`).
+- May run the tests. Use only the report items from section 8 (ID, input, expected value, actual output) from the results.
+- Do not implement to fit the tests. Do not add special cases just to make a test pass. Do not conform to expected values that have no basis in the spec.
+- Do not change test code or expected values.
+- If you need to decide new behavior that is not in the spec, or the spec contradicts itself or the source documents, do not proceed on an interpretation; check with the spec author. Fix the spec before implementing.
+- The implementer may decide how to build things that are not visible from outside (regular expressions, code structure, etc.).
 
-### テストが失敗したときの戻し先
+### Where to send a failing test
 
-失敗の原因で、戻し先を分ける。
+This depends on the cause of the failure.
 
-| 失敗の原因 | 戻し先 |
+| Cause of failure | Where it goes |
 |---|---|
-| 実装が仕様に反している | 実装担当が直す（仕様書は変えない） |
-| 仕様にない、曖昧、矛盾している | 仕様の作成者が仕様書を直し、その後にテストと実装を直す |
-| テストが仕様と違うことを求めている | テスト担当が直す |
+| The implementation violates the spec | The implementer fixes it (the spec does not change) |
+| It is missing from the spec, ambiguous, or contradictory | The spec author fixes the spec, then the tests and implementation are fixed |
+| The test demands something different from the spec | The test author fixes it |
 
-仕様書には、個々の失敗例ではなく、一般的なルールとして書く（例: 「`_` は区切りとして扱う」）。
+Write general rules in the spec, not individual failures (example: "`_` counts as a boundary").
 
-## 10. レビュー記録
+## 10. Review log
 
-| 日付 | レビューした人 | 内容 | 結果 |
+| Date | Reviewer | What was reviewed | Result |
 |---|---|---|---|
-| | | 期待値の根拠を確認した | |
+| | | Checked the basis of the expected values | |

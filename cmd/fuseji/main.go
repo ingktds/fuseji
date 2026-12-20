@@ -1,11 +1,12 @@
-// fuseji は credential-input/ のファイルをマスクして credential-output/ に出力する。
+// fuseji masks a file in credential-input/ and writes the result to credential-output/.
 //
-// 使い方:
+// Usage:
 //
-//	MASK_KEY=<秘密の値> fuseji -in credential-input/x.log -out credential-output/x.masked.log [-map credential-output/x.map.tsv] \
+//	MASK_KEY=<secret value> fuseji -in credential-input/x.log -out credential-output/x.masked.log [-map credential-output/x.map.tsv] \
 //	  -internal-domains corp.example.com [-known-values credential-input/known.csv]
 //
-// 出力は検証が済むまで機密として扱うため、入力と出力の場所を機密ディレクトリに限定する。
+// The output is treated as confidential until it has been verified, so inputs and outputs are
+// restricted to the confidential directories.
 package main
 
 import (
@@ -26,13 +27,13 @@ const (
 	inputDirectory  = "credential-input"
 	outputDirectory = "credential-output"
 	keyEnvironment  = "MASK_KEY"
-	usage           = "使い方: fuseji -in <入力> -out <出力> [-map <対応表>] -internal-domains <ドメイン,ドメイン> [-known-values <一覧>]"
+	usage           = "usage: fuseji -in <input> -out <output> [-map <mapping>] -internal-domains <domain,domain> [-known-values <list>]"
 )
 
 func main() {
 	root, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "カレントディレクトリを取得できません: %v\n", err)
+		fmt.Fprintf(os.Stderr, "cannot get the current directory: %v\n", err)
 		os.Exit(1)
 	}
 	if err := run(os.Args[1:], os.Getenv, root); err != nil {
@@ -67,13 +68,13 @@ func run(args []string, getenv func(string) string, root string) error {
 		}
 	}
 
-	text, err := readText(opts.input, "入力ファイル")
+	text, err := readText(opts.input, "input file")
 	if err != nil {
 		return err
 	}
 	masked, err := masker.Mask(text)
 	if err != nil {
-		return fmt.Errorf("マスクに失敗したため、出力を作りません: %w", err)
+		return fmt.Errorf("masking failed, so no output was written: %w", err)
 	}
 
 	files := []outputFile{{opts.output, masked}}
@@ -83,22 +84,22 @@ func run(args []string, getenv func(string) string, root string) error {
 	return writeFiles(files)
 }
 
-// readText は UTF-8 のテキストファイルを読む。
+// readText reads a UTF-8 text file.
 func readText(path, description string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("%s %s を読めません。パスと権限を確認してください: %w", description, path, err)
+		return "", fmt.Errorf("cannot read %s %s; check the path and permissions: %w", description, path, err)
 	}
-	// NUL を含むものは UTF-16 やバイナリとみなす。
+	// Data containing NUL is assumed to be UTF-16 or binary.
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		return "", fmt.Errorf("%s %s の文字コードが UTF-8 ではありません。UTF-8 に変換してから指定してください", description, path)
+		return "", fmt.Errorf("%s %s is not encoded in UTF-8; convert it to UTF-8 first", description, path)
 	}
 	return string(data), nil
 }
 
-// addKnownValues は「種類,値」を1行に1つ書いた一覧を読み込む。エラーに値は含めない。
+// addKnownValues loads a list with one "kind,value" per line. Errors never include the value.
 func addKnownValues(masker *masking.Masker, path string) error {
-	text, err := readText(path, "既知の値の一覧")
+	text, err := readText(path, "known-values list")
 	if err != nil {
 		return err
 	}
@@ -108,10 +109,10 @@ func addKnownValues(masker *masking.Masker, path string) error {
 		}
 		kind, value, found := strings.Cut(line, ",")
 		if !found {
-			return fmt.Errorf("既知の値の一覧の%d行目が「種類,値」の形ではありません", i+1)
+			return fmt.Errorf("line %d of the known-values list is not in the form \"kind,value\"", i+1)
 		}
 		if err := masker.AddKnownValue(strings.TrimSpace(kind), strings.TrimSpace(value)); err != nil {
-			return fmt.Errorf("既知の値の一覧の%d行目を読めません: %w", i+1, err)
+			return fmt.Errorf("cannot read line %d of the known-values list: %w", i+1, err)
 		}
 	}
 	return nil
@@ -121,27 +122,27 @@ func parseOptions(args []string, root string) (options, error) {
 	var in, out, mapping, domains, known string
 	flags := flag.NewFlagSet("fuseji", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	flags.StringVar(&in, "in", "", "マスク対象のファイル（credential-input/ 配下）")
-	flags.StringVar(&out, "out", "", "マスク結果の出力先（credential-output/ 配下）")
-	flags.StringVar(&mapping, "map", "", "仮名の対応表の出力先（credential-output/ 配下。省略可）")
-	flags.StringVar(&domains, "internal-domains", "", "社内ドメイン（カンマ区切り）")
-	flags.StringVar(&known, "known-values", "", "既知の値の一覧（credential-input/ 配下。省略可）")
+	flags.StringVar(&in, "in", "", "file to mask (under credential-input/)")
+	flags.StringVar(&out, "out", "", "where to write the masked result (under credential-output/)")
+	flags.StringVar(&mapping, "map", "", "where to write the pseudonym mapping (under credential-output/; optional)")
+	flags.StringVar(&domains, "internal-domains", "", "internal domains (comma-separated)")
+	flags.StringVar(&known, "known-values", "", "list of known values (under credential-input/; optional)")
 	if err := flags.Parse(args); err != nil {
-		return options{}, fmt.Errorf("オプションを解釈できません（%w）。%s", err, usage)
+		return options{}, fmt.Errorf("cannot parse the options (%w); %s", err, usage)
 	}
 	if flags.NArg() > 0 {
-		return options{}, fmt.Errorf("解釈できない引数があります。カンマ区切りの値に空白を入れないでください。%s", usage)
+		return options{}, fmt.Errorf("unexpected arguments; do not put spaces in comma-separated values; %s", usage)
 	}
 	if in == "" {
-		return options{}, fmt.Errorf("-in が未指定です。%s/ 配下の入力ファイルを指定してください。%s", inputDirectory, usage)
+		return options{}, fmt.Errorf("-in is not set; specify an input file under %s/; %s", inputDirectory, usage)
 	}
 	if out == "" {
-		return options{}, fmt.Errorf("-out が未指定です。%s/ 配下の出力先を指定してください。%s", outputDirectory, usage)
+		return options{}, fmt.Errorf("-out is not set; specify an output path under %s/; %s", outputDirectory, usage)
 	}
 
 	opts := options{domains: parseDomains(domains)}
 	if len(opts.domains) == 0 {
-		return options{}, fmt.Errorf("社内ドメインが未指定です。-internal-domains にカンマ区切りで指定してください（例: -internal-domains corp.example.com）")
+		return options{}, fmt.Errorf("no internal domains are set; specify them, comma-separated, with -internal-domains (example: -internal-domains corp.example.com)")
 	}
 	var err error
 	if opts.input, err = resolveUnder(root, inputDirectory, in, "-in"); err != nil {
@@ -155,7 +156,7 @@ func parseOptions(args []string, root string) (options, error) {
 			return options{}, err
 		}
 		if opts.mapping == opts.output {
-			return options{}, fmt.Errorf("-out と -map には別のファイルを指定してください")
+			return options{}, fmt.Errorf("-out and -map must be different files")
 		}
 	}
 	if known != "" {
@@ -177,7 +178,7 @@ func parseDomains(list string) []string {
 	return domains
 }
 
-// resolveUnder は path を絶対パスに直し、root/directory 配下であることを確認する。
+// resolveUnder makes path absolute and checks that it is under root/directory.
 func resolveUnder(root, directory, path, option string) (string, error) {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(root, path)
@@ -185,7 +186,7 @@ func resolveUnder(root, directory, path, option string) (string, error) {
 	path = filepath.Clean(path)
 	allowed := filepath.Join(root, directory) + string(filepath.Separator)
 	if !strings.HasPrefix(path, allowed) {
-		return "", fmt.Errorf("%s に指定した %s は %s/ の外です。機密データの漏えいを防ぐため、%s/ 配下のパスを指定してください", option, path, directory, directory)
+		return "", fmt.Errorf("%s: %s is outside %s/; to prevent leaks of confidential data, specify a path under %s/", option, path, directory, directory)
 	}
 	return path, nil
 }
@@ -203,12 +204,12 @@ type outputFile struct {
 	content string
 }
 
-// writeFiles はすべてのファイルを書けたときだけ、出力先に置く。
+// writeFiles puts the files in place only if all of them could be written.
 func writeFiles(files []outputFile) (err error) {
 	var temporary, placed []string
 	defer func() {
 		for _, path := range temporary {
-			_ = os.Remove(path) // 名前を変えた後は存在しない。
+			_ = os.Remove(path) // Already gone once renamed.
 		}
 		if err != nil {
 			for _, path := range placed {
@@ -217,10 +218,10 @@ func writeFiles(files []outputFile) (err error) {
 		}
 	}()
 	fail := func(path string, cause error) error {
-		return fmt.Errorf("ファイル %s を書けません。ディレクトリの存在と権限を確認してください: %w", path, cause)
+		return fmt.Errorf("cannot write file %s; check that the directory exists and its permissions: %w", path, cause)
 	}
 	for _, file := range files {
-		// CreateTemp は権限 0600 でファイルを作る。
+		// CreateTemp creates the file with mode 0600.
 		handle, err := os.CreateTemp(filepath.Dir(file.path), ".fuseji-*")
 		if err != nil {
 			return fail(file.path, err)
