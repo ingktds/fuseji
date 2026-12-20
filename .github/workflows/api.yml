@@ -23,11 +23,13 @@ jobs:
         with:
           go-version: stable
           cache: false
-      # Only warns: incompatible changes are allowed while the version is v0
+      # Incompatible changes only produce a warning, because they are allowed in v0.
+      # The job fails if gorelease itself fails
       - name: Compare with the latest release
         run: |
           base=$(git describe --tags --abbrev=0 --match 'v*')
-          report=$(go run golang.org/x/exp/cmd/gorelease@v0.0.0-20261218190411-d2ce13eaf1d9 -base="$base")
+          status=0
+          report=$(go run golang.org/x/exp/cmd/gorelease@v0.0.0-20261218190411-d2ce13eaf1d9 -base="$base") || status=$?
           echo "$report"
           {
             echo "## API changes since $base"
@@ -38,3 +40,4 @@ jobs:
           if grep -q '^## incompatible changes' <<< "$report"; then
             echo "::warning title=Incompatible API changes::The public API has incompatible changes since $base. See the job summary."
           fi
+          exit "$status"
