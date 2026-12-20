@@ -1,0 +1,40 @@
+name: API compatibility
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the tags are needed to find the latest release
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      # Only warns: incompatible changes are allowed while the version is v0
+      - name: Compare with the latest release
+        run: |
+          base=$(git describe --tags --abbrev=0 --match 'v*')
+          report=$(go run golang.org/x/exp/cmd/gorelease@v0.0.0-20261218190411-d2ce13eaf1d9 -base="$base")
+          echo "$report"
+          {
+            echo "## API changes since $base"
+            echo '```'
+            echo "$report"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if grep -q '^## incompatible changes' <<< "$report"; then
+            echo "::warning title=Incompatible API changes::The public API has incompatible changes since $base. See the job summary."
+          fi
