@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -45,6 +46,9 @@ func run(m *testing.M) int {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	binary = filepath.Join(dir, "maskdata")
+	if runtime.GOOS == "windows" {
+		binary += ".exe" // Windows does not start a file without an executable extension
+	}
 	args := []string{"build", "-o", binary}
 	if os.Getenv("MASKDATA_COVERDIR") != "" {
 		args = append(args, "-cover", "-coverpkg=github.com/ingktds/fuseji/...")
