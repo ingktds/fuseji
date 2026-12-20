@@ -8,14 +8,18 @@ import (
 	"time"
 )
 
-// 個人情報保護法の定義に基づくルール。
-//   - 個人情報（法第2条第1項）: 氏名、住所、生年月日、連絡先など、特定の個人を識別できる情報。
-//   - 個人識別符号（法第2条第2項・施行令第1条）: マイナンバー、旅券番号、運転免許証番号、
-//     基礎年金番号、保険者番号など。身体の特徴のデータ（指紋・顔・DNAなど）は文字列から判定できない。
-//   - 要配慮個人情報（法第2条第3項・施行令第2条）: 人種、信条、社会的身分、病歴、犯罪の経歴、
-//     犯罪により害を被った事実、障害、健康診断等の結果など。
+// Rules based on the definitions in Japan's Act on the Protection of Personal Information (APPI).
+//   - Personal information (Article 2(1)): information that can identify a specific individual,
+//     such as a name, address, date of birth, or contact details.
+//   - Individual identification codes (Article 2(2); Cabinet Order Article 1): My Number, passport,
+//     driver's license, basic pension, and insurer numbers, etc. Data on physical features
+//     (fingerprints, faces, DNA, etc.) cannot be recognized from text.
+//   - Special care-required personal information (Article 2(3); Cabinet Order Article 2): race, creed,
+//     social status, medical history, criminal record, having suffered damage from a crime,
+//     disabilities, results of health checkups, etc.
 //
-// 不正競争防止法の「営業秘密」は内容から機械的に判定できないため、秘密管理性を示す表示がある行を丸ごと伏せる。
+// "Trade secrets" under the Unfair Competition Prevention Act cannot be recognized mechanically from
+// their content, so any line with a marking that shows it is managed as secret is redacted entirely.
 
 var (
 	confidentialMarkerPattern = regexp.MustCompile(`(?i)社外秘|極秘|部外秘|秘密情報|取扱注意|\bconfidential\b|internal use only|company secret`)
@@ -30,14 +34,15 @@ var (
 	datePrefix      = regexp.MustCompile(`^(?:19|20)\d\d-[01]\d-[0-3]\d`)
 	nonDigit        = regexp.MustCompile(`\D`)
 
-	// nextField は、同じ行で次の「項目名: 値」が始まる位置を表す。
+	// nextField matches where the next "key: value" starts on the same line.
 	nextField = regexp.MustCompile(`[ 　]+[^\s:=：,]{1,30}[:=：]`)
 )
 
-// prefectureNames は「県」を除いた県名。都・道・府は addressPattern に直接書いている。
+// prefectureNames lists prefecture names without the "県" suffix. Those ending in 都, 道, or 府 are
+// written directly in addressPattern.
 const prefectureNames = "青森|岩手|宮城|秋田|山形|福島|茨城|栃木|群馬|埼玉|千葉|神奈川|新潟|富山|石川|福井|山梨|長野|岐阜|静岡|愛知|三重|滋賀|兵庫|奈良|和歌山|鳥取|島根|岡山|広島|山口|徳島|香川|愛媛|高知|福岡|佐賀|長崎|熊本|大分|宮崎|鹿児島|沖縄"
 
-// fieldRule は、項目名（「キー: 値」のキー、またはCSVの列名）ごとの置き換え先。
+// fieldRule gives the replacement for each key name (the key in "key: value", or a CSV column name).
 type fieldRule struct {
 	asciiKeys    []string
 	japaneseKeys []string
@@ -65,7 +70,7 @@ var fieldRules = []fieldRule{
 		[]string{"病歴", "既往歴", "病名", "診断結果", "診断", "傷病", "障害", "健康診断結果", "健康診断", "診療", "処方", "人種", "民族", "信条", "宗教", "社会的身分", "犯罪歴", "前科", "逮捕歴", "被害歴"}, "<SENSITIVE>"},
 }
 
-// contextRule は「キー: 値」「キー=値」「"キー": "値"」の値をラベルに置換する。
+// contextRule replaces the value in `key: value`, `key=value`, and `"key": "value"` with a label.
 type contextRule struct {
 	prefix *regexp.Regexp
 	label  string
@@ -96,7 +101,7 @@ func (r contextRule) apply(line string) string {
 		}
 		length := unquotedFieldLength(rest)
 		value := rest[:length]
-		// address などの項目のIPアドレスは、仮名にするので残す。
+		// Keep IP addresses in fields such as address; they are pseudonymized later.
 		if isReplaced(value) || r.label == "<ADDRESS>" && isIPAddress(value) {
 			return 0, ""
 		}
@@ -105,13 +110,13 @@ func (r contextRule) apply(line string) string {
 }
 
 func unquotedFieldLength(rest string) int {
-	// 次の項目の手前までに限ってから区切りを探す（長い行で、行末まで何度も走査しない）。
+	// Stop before the next field, then look for a delimiter (avoids repeatedly scanning to the end of long lines).
 	end := len(rest)
 	if next := nextField.FindStringIndex(rest); next != nil {
 		end = next[0]
 	}
 	for i, c := range rest[:end] {
-		// 単語の中のアポストロフィ（O'Brien）は区切りにしない。
+		// An apostrophe inside a word (O'Brien) is not a delimiter.
 		if strings.ContainsRune(",，&;|\t\"'}\\", c) && (c != '\'' || !isApostrophe(rest, i)) {
 			end = i
 			break
@@ -128,7 +133,7 @@ func isIPAddress(value string) bool {
 	return err == nil
 }
 
-// replaceShape は pattern に一致する部分を置き換える。"_" も単語の区切りとして扱う。
+// replaceShape replaces the parts that match pattern. "_" also counts as a word boundary.
 func replaceShape(line string, pattern *regexp.Regexp, replace func(string) string) string {
 	spans := pattern.FindAllStringIndex(strings.ReplaceAll(shadow(line, "~"), "_", "~"), -1)
 	return replaceSpans(line, spans, func(start, end int) (string, bool) {
@@ -136,7 +141,7 @@ func replaceShape(line string, pattern *regexp.Regexp, replace func(string) stri
 	})
 }
 
-// maskShapes は、手がかりがなくても形で分かる値を置き換える。
+// maskShapes replaces values recognizable by shape, even without a clue.
 func maskShapes(line string) string {
 	fixed := func(label string) func(string) string {
 		return func(string) string { return label }
@@ -154,7 +159,8 @@ func maskShapes(line string) string {
 	return addressPattern.ReplaceAllString(line, "<ADDRESS>")
 }
 
-// isSystemFailure は、「障害」の前の語から、システムの障害を表すかを判定する。
+// isSystemFailure reports, from the word before "障害" (which can mean either "failure" or
+// "disability"), whether it refers to a system failure.
 func isSystemFailure(before string) bool {
 	for _, word := range []string{"システム", "本番", "通信", "ネットワーク", "サービス"} {
 		if strings.HasSuffix(before, word) {
@@ -164,7 +170,7 @@ func isSystemFailure(before string) bool {
 	return false
 }
 
-// maskCard は、後ろや前に別の数字が続く場合に備え、区切りで分けた範囲も検査する。
+// maskCard also checks ranges split at separators, in case other digits precede or follow the number.
 func maskCard(candidate string) string {
 	if looksLikeTime(candidate) {
 		return candidate
@@ -182,7 +188,7 @@ func maskCard(candidate string) string {
 				continue
 			}
 			digits := nonDigit.ReplaceAllString(candidate[start:end], "")
-			// 1 で始まる13桁は、エポックミリ秒の時刻とみなす。
+			// 13 digits starting with 1 are taken to be a time in epoch milliseconds.
 			if end-start == 13 && len(digits) == 13 && digits[0] == '1' {
 				continue
 			}
@@ -194,7 +200,7 @@ func maskCard(candidate string) string {
 	return candidate
 }
 
-// looksLikeTime は、数字の並びがタイムスタンプかを判定する。
+// looksLikeTime reports whether a run of digits is a timestamp.
 func looksLikeTime(candidate string) bool {
 	if datePrefix.MatchString(candidate) {
 		return true
@@ -224,7 +230,7 @@ func luhnValid(digits string) bool {
 	return len(digits) > 0 && sum%10 == 0
 }
 
-// myNumberValid は、個人番号（12桁）のチェックデジットを検証する。
+// myNumberValid verifies the check digit of an Individual Number (My Number, 12 digits).
 func myNumberValid(digits string) bool {
 	if len(digits) != 12 {
 		return false
