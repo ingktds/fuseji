@@ -58,8 +58,51 @@ func (n names) add(kind, value string) {
 	}
 }
 
+// clues holds the names found in the input, in order of appearance.
+type clues struct {
+	found  []clue
+	values nameSet // Values of the clues other than the internal domains.
+}
+
+// clue is a name found through a clue. If domain is set, the clue is its internal domain, and the
+// name is decided after all lines are read.
+type clue struct {
+	kind, value string
+	domain      *domainName
+}
+
+func (c *clues) add(kind, value string) {
+	c.values.add(value)
+	c.found = append(c.found, clue{kind: kind, value: value})
+}
+
+// resolve adds the names to found, and returns what is needed to judge joined names.
+func (c *clues) resolve(found names, listed nameSet) joinedNames {
+	var appeared []domainName
+	for _, clue := range c.found {
+		if clue.domain != nil {
+			appeared = append(appeared, *clue.domain)
+		}
+	}
+	joined := newJoinedNames(listed, c.values, appeared)
+	for _, clue := range c.found {
+		switch {
+		case clue.domain != nil:
+			if start, domain := joined.start(*clue.domain), clue.domain.domains[0]; start < domain {
+				name, _, _ := strings.Cut(clue.domain.text[start:domain], ".")
+				found.add(kindHost, name)
+			}
+		case clue.kind == kindHost:
+			addHost(found, clue.value)
+		default:
+			found.add(clue.kind, clue.value)
+		}
+	}
+	return joined
+}
+
 // collectNames adds names that have a clue to found.
-func (m *Masker) collectNames(found names, line string, columns []cell) {
+func (m *Masker) collectNames(found *clues, line string, columns []cell) {
 	line = shadow(line, " ")
 	// Keep parts of addresses, such as fe80 in src:fe80::1, from becoming host names.
 	line = replaceIPv6(line, func(string) string { return "<IP>" })
@@ -77,13 +120,11 @@ func (m *Masker) collectNames(found names, line string, columns []cell) {
 		found.add(kindAzureResource, match[1])
 	}
 	for _, match := range hostCluePattern.FindAllStringSubmatch(line, -1) {
-		addHost(found, match[1])
+		found.add(kindHost, match[1])
 	}
-	for _, span := range domainSpans(line, m.internalDomains) {
-		if start, domain := span[0], span[2]; start < domain {
-			name, _, _ := strings.Cut(line[start:domain], ".")
-			found.add(kindHost, name)
-		}
+	for _, span := range m.domainSpans(line) {
+		name := span.name(line)
+		found.found = append(found.found, clue{domain: &name})
 	}
 	if columns == nil {
 		return
@@ -94,11 +135,8 @@ func (m *Masker) collectNames(found names, line string, columns []cell) {
 	}
 	for i, column := range columns {
 		for _, value := range cellNames(fields[i]) {
-			switch column.kind {
-			case kindHost:
-				addHost(found, value)
-			case kindAzureResource:
-				found.add(kindAzureResource, value)
+			if column.kind == kindHost || column.kind == kindAzureResource {
+				found.add(column.kind, value)
 			}
 		}
 	}
@@ -238,17 +276,17 @@ func replaceSpans(line string, spans [][]int, replace func(start, end int) (stri
 	return builder.String()
 }
 
-// domainSpans returns the positions of domains and their subdomains in line, in order and without
-// overlaps. Each span is the start and end of the whole name, and the start of the domain in it.
-func domainSpans(line string, domains []string) [][]int {
+// domainSpans returns the positions of internal domains and their subdomains in line, in order and
+// without overlaps.
+func (m *Masker) domainSpans(line string) []domainSpan {
 	bounds := shadow(line, "~")
 	lower := asciiLower(line)
 	var matches [][]int
-	for _, domain := range domains {
+	for _, domain := range m.internalDomains {
 		matches = append(matches, domainMatches(lower, bounds, asciiLower(domain))...)
 	}
 	// Where one internal domain is a subdomain of another, both match with the same end. Put the
-	// shorter one first, and skip the other below.
+	// shorter one first.
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i][1] != matches[j][1] {
 			return matches[i][1] < matches[j][1]
@@ -256,24 +294,27 @@ func domainSpans(line string, domains []string) [][]int {
 		return matches[i][0] > matches[j][0]
 	})
 
-	var spans [][]int
+	var spans []domainSpan
 	done := 0 // End of the previous name.
-	for _, match := range matches {
-		domain, end := match[0], match[1]
-		if end == done {
-			continue
+	for len(matches) > 0 {
+		span := domainSpan{end: matches[0][1]}
+		for len(matches) > 0 && matches[0][1] == span.end {
+			span.domains = append(span.domains, max(matches[0][0], done))
+			matches = matches[1:]
 		}
 		// "_" and "." can be part of a name, so stop at the previous name when names are joined by them.
-		start := max(domain, done)
+		start := span.hostEnd()
 		for start > done && (isNameByte(bounds[start-1]) || bounds[start-1] == '.') {
 			start--
 		}
 		joined := done > 0 && start == done
-		for start < domain && (bounds[start] == '.' || joined && bounds[start] == '_') {
+		for start < span.hostEnd() && (bounds[start] == '.' || joined && bounds[start] == '_') {
 			start++
 		}
-		spans = append(spans, []int{start, end, domain})
-		done = end
+		span.start = start
+		span.skipPublicDomains(line, m.listed)
+		spans = append(spans, span)
+		done = span.end
 	}
 	return spans
 }
@@ -310,10 +351,26 @@ func asciiLower(s string) string {
 	return string(b)
 }
 
-func (m *Masker) maskInternalDomains(line string) string {
-	return replaceSpans(line, domainSpans(line, m.internalDomains), func(start, end int) (string, bool) {
-		return m.pseudonym(kindHost, line[start:end]), true
-	})
+// maskInternalDomains pseudonymizes internal domain names. It returns the line cut after each public
+// domain name joined before one, so that the public name is still recognized as a domain name.
+func (m *Masker) maskInternalDomains(line string, joined joinedNames) []string {
+	var parts []string
+	var builder strings.Builder
+	done := 0
+	for _, span := range m.domainSpans(line) {
+		if span.publicEnd > 0 {
+			builder.WriteString(line[done:span.publicEnd])
+			parts = append(parts, builder.String())
+			builder.Reset()
+			done = span.publicEnd
+		}
+		start := span.start + joined.start(span.name(line))
+		builder.WriteString(line[done:start])
+		builder.WriteString(m.pseudonym(kindHost, line[start:span.end]))
+		done = span.end
+	}
+	builder.WriteString(line[done:])
+	return append(parts, builder.String())
 }
 
 func (m *Masker) maskAzureIDs(line string) string {

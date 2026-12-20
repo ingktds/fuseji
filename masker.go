@@ -55,6 +55,7 @@ type Masker struct {
 	internalDomains []string
 	knownNames      []string
 	known           names
+	listed          nameSet // The host and resource names in known, for judging joined names.
 	collision       bool
 }
 
@@ -63,7 +64,7 @@ func NewMasker(key []byte) (*Masker, error) {
 	if len(key) == 0 {
 		return nil, errors.New("the pseudonymization key is empty; set the MASK_KEY environment variable to a sufficiently long secret value")
 	}
-	return &Masker{key: key, pseudonyms: map[string]string{}, owners: map[string]string{}, known: names{}}, nil
+	return &Masker{key: key, pseudonyms: map[string]string{}, owners: map[string]string{}, known: names{}, listed: nameSet{}}, nil
 }
 
 // SetInternalDomains sets the internal domains. These domains and their subdomains are pseudonymized.
@@ -82,8 +83,10 @@ func (m *Masker) AddKnownValue(kind, value string) error {
 		sort.SliceStable(m.knownNames, func(i, j int) bool { return len(m.knownNames[i]) > len(m.knownNames[j]) })
 	case knownHost:
 		m.known[value] = kindHost
+		m.listed.add(value)
 	case knownAzureResource:
 		m.known[value] = kindAzureResource
+		m.listed.add(value)
 	default:
 		return fmt.Errorf("the kind must be one of %s, %s, or %s", knownName, knownHost, knownAzureResource)
 	}
@@ -116,9 +119,11 @@ func (m *Masker) Mask(text string) (string, error) {
 	for value, kind := range m.known {
 		found[value] = kind
 	}
+	clues := &clues{values: nameSet{}}
 	for i, line := range lines {
-		m.collectNames(found, line, columns[i])
+		m.collectNames(clues, line, columns[i])
 	}
+	joined := clues.resolve(found, m.listed)
 	replacers := found.replacers()
 
 	var failure error
@@ -132,7 +137,7 @@ func (m *Masker) Mask(text string) (string, error) {
 			}
 		} else {
 			m.collision = false
-			lines[i] = m.maskLine(line, columns[i], replacers)
+			lines[i] = m.maskLine(line, columns[i], replacers, joined)
 			if m.collision {
 				lines[i] = redacted
 				if failure == nil {
@@ -160,7 +165,7 @@ func (m *Masker) Mapping() []MappingEntry {
 	return entries
 }
 
-func (m *Masker) maskLine(line string, columns []cell, replacers []replacer) string {
+func (m *Masker) maskLine(line string, columns []cell, replacers []replacer, joined joinedNames) string {
 	// Digit runs in IDs can look like card numbers, so pseudonymize IDs before detecting by shape.
 	line = m.maskAzureIDs(line)
 	line = emailPattern.ReplaceAllString(line, "<EMAIL>")
@@ -173,11 +178,13 @@ func (m *Masker) maskLine(line string, columns []cell, replacers []replacer) str
 	for _, name := range m.knownNames {
 		line = strings.ReplaceAll(line, name, "<NAME>")
 	}
-	line = m.maskInternalDomains(line)
-	for _, r := range replacers {
-		line = r.apply(line, m)
+	parts := m.maskInternalDomains(line, joined)
+	for i := range parts {
+		for _, r := range replacers {
+			parts[i] = r.apply(parts[i], m)
+		}
 	}
-	return m.maskIPs(line)
+	return m.maskIPs(strings.Join(parts, ""))
 }
 
 // pseudonym returns the pseudonym for value. Values differing only in case are the same value.
